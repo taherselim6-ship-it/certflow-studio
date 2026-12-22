@@ -3471,18 +3471,19 @@ async function exportBatchSubmit() {
         }
       }, 400);
 
+      const isExcelSource = !document.getElementById("op-tab-excel-content")?.classList.contains("hidden");
       const syncPayload = {
         filename: downloadFilename,
         disk_filename: diskFilename,
         template_name: operatorActiveTemplate.name || "",
-        updates: formattedRecords.map((r) => ({
+        updates: isExcelSource ? [] : formattedRecords.map((r) => ({
           trainee_name: r._original_name || r.trainee_name,
           template_name: operatorActiveTemplate.name || "",
         })),
         total_records: formattedRecords.length,
         apps_script_url: appsScriptUrl,
         trainer_id: operatorActiveTrainerId || "",
-        sheet_url: sheetUrl,
+        sheet_url: isExcelSource ? "" : sheetUrl,
         drive_folder_url: currentGlobalSettings.drive_folder_url || "",
         drive_folder_id: currentGlobalSettings.drive_folder_id || "",
       };
@@ -3562,10 +3563,10 @@ async function exportBatchSubmit() {
           const msg = isAr
             ? "تم رفع الملف تلقائياً إلى Google Drive بنجاح"
             : "File automatically uploaded to Google Drive successfully";
-          const linkHtml = driveFileUrl
-            ? ` (<a href="${driveFileUrl}" target="_blank" class="underline font-bold">${isAr ? "فتح في درايف" : "Open in Drive"}</a>)`
-            : "";
-          showToast(`${msg}${linkHtml}`, "success");
+          const driveLink = driveFileUrl
+            ? { url: driveFileUrl, label: isAr ? "فتح في درايف" : "Open in Drive" }
+            : null;
+          showToast(msg, "success", driveLink);
         }, 1000);
       } else if (driveError) {
         setTimeout(() => {
@@ -3574,8 +3575,8 @@ async function exportBatchSubmit() {
         }, 1100);
       }
 
-      // Google Apps Script Feedback Toast
-      if (appsScriptUrl) {
+      // Google Apps Script Feedback Toast (only for Google Sheet source, not local Excel)
+      if (appsScriptUrl && !isExcelSource) {
         if (isAppsScriptSkipped) {
           setTimeout(() => {
             showToast(
@@ -6733,7 +6734,7 @@ async function handleDeleteTrainer(id) {
 // ==========================================================
 // Toast Notification Engine
 // ==========================================================
-function showToast(message, type = "info") {
+function showToast(message, type = "info", link = null) {
   const container = document.getElementById("toast-container");
   if (!container) return;
 
@@ -6760,6 +6761,18 @@ function showToast(message, type = "info") {
   const msgSpan = document.createElement("span");
   msgSpan.className = "flex-1";
   msgSpan.textContent = String(message ?? "");
+
+  if (link && link.url && /^https?:\/\//i.test(String(link.url))) {
+    msgSpan.appendChild(document.createTextNode(" "));
+    const anchor = document.createElement("a");
+    anchor.href = String(link.url);
+    anchor.target = "_blank";
+    anchor.rel = "noopener noreferrer";
+    anchor.className = "underline font-extrabold hover:opacity-80";
+    anchor.textContent = link.label || "Open";
+    msgSpan.appendChild(anchor);
+  }
+
   toast.appendChild(msgSpan);
 
   container.appendChild(toast);
@@ -6769,11 +6782,12 @@ function showToast(message, type = "info") {
     toast.classList.remove("translate-y-3", "opacity-0");
   });
 
+  const durationMs = (link && link.url) ? 6500 : 4000;
   setTimeout(() => {
     toast.classList.add("opacity-0", "translate-y-3");
     setTimeout(() => {
       if (toast.parentNode) toast.parentNode.removeChild(toast);
     }, 300);
-  }, 4000);
+  }, durationMs);
 }
 
