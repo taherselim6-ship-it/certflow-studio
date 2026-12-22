@@ -31,5 +31,23 @@
     "signature_height": 198,
     "created_at": "2026-11-05 12:42:47",
     "updated_at": "2026-11-05 15:47:22"
+  },
+  {
+    "id": "tr_4988ebc3",
+    "name": "Hisham El Bakry",
+    "sheet_url": "",
+    "script_url": "",
+    "name_col": "Name",
+    "time_col": "Timestamp",
+    "scale": 100.0,
+    "signature_filename": "tr_4988ebc3_f2f2517c4c.pdf",
+    "signature_type": "pdf",
+    "is_vector": true,
+    "signature_url": "/api/trainers/signature/tr_4988ebc3_f2f2517c4c.pdf",
+    "thumbnail_url": "/api/trainers/signature/tr_4988ebc3_f2f2517c4c_thumb.png",
+    "signature_width": 117.6,
+    "signature_height": 41.0,
+    "created_at": "2026-12-22 13:31:39",
+    "updated_at": "2026-12-22 13:31:39"
   }
 ]
