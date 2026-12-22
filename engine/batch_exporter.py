@@ -13,6 +13,8 @@ Handles:
 import io
 import re
 import os
+import time
+import uuid
 import json
 import base64
 import zipfile
@@ -23,11 +25,30 @@ from typing import Dict, Any, List, Optional, Tuple, Union
 import pymupdf
 import httpx
 
-from engine import pdf_engine
+from engine import pdf_engine, data_loader
 
 logger = logging.getLogger("certflow.batch_exporter")
 EXPORTS_DIR = Path(__file__).resolve().parent.parent / "exports"
 EXPORTS_DIR.mkdir(parents=True, exist_ok=True)
+
+
+def cleanup_stale_exports(max_age_minutes: int = 30) -> int:
+    """Removes leftover temporary export files older than max_age_minutes."""
+    removed = 0
+    cutoff = time.time() - (max_age_minutes * 60)
+    try:
+        for item in EXPORTS_DIR.iterdir():
+            if not item.is_file() or item.name == ".gitkeep":
+                continue
+            try:
+                if item.stat().st_mtime < cutoff:
+                    item.unlink()
+                    removed += 1
+            except Exception:
+                pass
+    except Exception as e:
+        logger.warning(f"Stale export cleanup warning: {e}")
+    return removed
 
 
 def extract_drive_folder_id(url_or_id: Optional[str]) -> Optional[str]:
@@ -208,19 +229,24 @@ def execute_batch_export(
     clean_date = sanitize_filename(str(raw_training_date).strip())
     tpl_name = sanitize_filename(template_config.get("name", "Certificate"))
 
+    cleanup_stale_exports(max_age_minutes=30)
     processed_records = []
     warnings = []
+    unique_token = uuid.uuid4().hex[:8]
 
     if export_mode == "combined_pdf":
         out_filename = f"{tpl_name}_{clean_date}.pdf"
+        disk_filename = f"{tpl_name}_{clean_date}_{unique_token}.pdf"
     elif export_mode == "individual_pdfs_zip":
         out_filename = f"{tpl_name}_{clean_date}_PDFs.zip"
+        disk_filename = f"{tpl_name}_{clean_date}_PDFs_{unique_token}.zip"
     elif export_mode == "individual_jpegs_zip":
         out_filename = f"{tpl_name}_{clean_date}_JPEGs.zip"
+        disk_filename = f"{tpl_name}_{clean_date}_JPEGs_{unique_token}.zip"
     else:
         raise ValueError(f"صيغة التصدير غير مدعومة: {export_mode}")
 
-    out_path = EXPORTS_DIR / out_filename
+    out_path = EXPORTS_DIR / disk_filename
 
     try:
         if export_mode == "combined_pdf":
@@ -340,11 +366,11 @@ def execute_batch_export(
                 pass
         raise
 
-    # Prepare updates payload for Google Apps Script doPost
+    # Prepare updates payload for Google Apps Script doPost (use original sheet name if edited)
     updates = []
     template_name = template_config.get("name", "")
     for r in processed_records:
-        t_name = r.get("Trainee_Name") or r.get("trainee_name") or r.get("name") or ""
+        t_name = r.get("_original_name") or r.get("Trainee_Name") or r.get("trainee_name") or r.get("name") or ""
         if t_name:
             updates.append({"trainee_name": t_name, "template_name": template_name})
 
@@ -406,6 +432,7 @@ def execute_batch_export(
     return {
         "file_path": str(out_path),
         "filename": out_filename,
+        "disk_filename": disk_filename,
         "media_type": media_type,
         "total_records": total_records,
         "exported_count": len(processed_records),
@@ -460,6 +487,15 @@ def _perform_cloud_sync(
                         target_script_url = cfg["global_apps_script_url"].strip()
         except Exception:
             pass
+
+    if target_script_url:
+        try:
+            target_script_url = data_loader.validate_google_url(
+                target_script_url, allowed_hosts=data_loader.ALLOWED_APPS_SCRIPT_HOSTS
+            )
+        except ValueError as ve:
+            apps_script_error = str(ve)
+            target_script_url = None
 
     if target_script_url:
         if not updates and not should_save_to_drive:
@@ -586,12 +622,14 @@ def sync_exported_file_to_cloud(
     sheet_url: Optional[str] = None,
     drive_folder_url: Optional[str] = None,
     drive_folder_id: Optional[str] = None,
+    disk_filename: Optional[str] = None,
 ) -> Dict[str, Any]:
     """
     Executes Google Apps Script write-back and Google Drive upload for an already exported file,
     then safely cleans up the temporary file from EXPORTS_DIR in a finally block.
     """
-    file_path = EXPORTS_DIR / Path(filename).name
+    actual_disk_name = Path(disk_filename).name if disk_filename else Path(filename).name
+    file_path = EXPORTS_DIR / actual_disk_name
     media_type = "application/pdf" if filename.lower().endswith(".pdf") else "application/zip"
     try:
         return _perform_cloud_sync(

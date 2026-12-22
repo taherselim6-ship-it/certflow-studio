@@ -6,6 +6,7 @@ Performs text hygiene, timestamp time-stripping, date formatting, and auto-mappi
 
 import io
 import re
+from urllib.parse import urlparse
 from datetime import datetime, date
 from typing import List, Dict, Any, Optional, Tuple, Union
 import httpx
@@ -82,6 +83,34 @@ def clean_text(val: Any) -> str:
     return s
 
 
+ALLOWED_GOOGLE_HOSTS = {
+    "docs.google.com",
+    "script.google.com",
+    "script.googleusercontent.com",
+}
+
+ALLOWED_APPS_SCRIPT_HOSTS = {
+    "script.google.com",
+    "script.googleusercontent.com",
+}
+
+
+def validate_google_url(url: str, allowed_hosts: Optional[set] = None) -> str:
+    """
+    Validates that an outbound URL uses HTTPS and targets an allowed Google host
+    to prevent SSRF against internal or metadata endpoints.
+    """
+    clean_url = (url or "").strip()
+    if not clean_url:
+        raise ValueError("الرابط فارغ")
+    parsed = urlparse(clean_url)
+    host = (parsed.hostname or "").lower()
+    hosts = allowed_hosts or ALLOWED_GOOGLE_HOSTS
+    if parsed.scheme != "https" or host not in hosts:
+        raise ValueError("الرابط غير مسموح به. يُسمح فقط بروابط Google Sheets أو Google Apps Script الآمنة (HTTPS).")
+    return clean_url
+
+
 def convert_google_sheet_url_to_export(url: str) -> Tuple[str, str, str]:
     """
     Converts various Google Sheets or Apps Script Web App URLs into direct CSV export URLs:
@@ -91,9 +120,7 @@ def convert_google_sheet_url_to_export(url: str) -> Tuple[str, str, str]:
       - https://docs.google.com/spreadsheets/d/e/{ID}/pubhtml
     Returns (export_url, gviz_url, sheet_id).
     """
-    clean_url = url.strip()
-    if not clean_url:
-        raise ValueError("رابط جوجل شيت فارغ")
+    clean_url = validate_google_url(url)
 
     # Check for Google Apps Script Web App URLs (doGet returning CSV)
     if "script.google.com/macros/s/" in clean_url or "script.googleusercontent.com" in clean_url:

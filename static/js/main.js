@@ -33,6 +33,25 @@ let currentParsedExcel = null;
 let operatorCanvasDebounce = null;
 let operatorFitDebounce = null;
 let operatorPlatformInitialized = false;
+let operatorOverflowIndices = [];
+let operatorRecordStatusMap = {};
+let operatorOverflowFilterActive = false;
+let operatorOverflowCheckTimer = null;
+let operatorOverflowCheckSeq = 0;
+
+function setImageBlobUrl(imgEl, blob) {
+  if (!imgEl || !blob) return;
+  if (imgEl.dataset && imgEl.dataset.blobUrl) {
+    try {
+      URL.revokeObjectURL(imgEl.dataset.blobUrl);
+    } catch (_) {}
+  }
+  const url = URL.createObjectURL(blob);
+  imgEl.src = url;
+  if (imgEl.dataset) {
+    imgEl.dataset.blobUrl = url;
+  }
+}
 
 // Designer Studio State
 let designerTemplates = [];
@@ -72,6 +91,14 @@ const translations = {
     tip_next_record: "السجل التالي",
     tip_widest_name: "الانتقال لأطول اسم لاختبار أقصى تحجيم تلقائي",
     op_btn_widest: "أطول اسم",
+    tip_overflow_filter: "فلتر سريع لعرض الأسماء التي تتجاوز الإطار فقط",
+    op_edit_card_title: "تعديل السجل الحالي",
+    op_edit_name_label: "اسم المتدرب في الشهادة:",
+    tip_drop_last_word: "حذف آخر كلمة من الاسم لتقليل العرض",
+    btn_drop_last_word: "حذف الاسم الأخير",
+    tip_reset_record: "استرجاع الاسم الأصلي من الملف",
+    btn_reset_original: "الأصلي",
+    op_edit_date_label: "تاريخ الشهادة لهذا المتدرب (اختياري):",
     op_jump_placeholder: "الانتقال إلى متدرب...",
     tip_tpl_name: "اسم القالب المعتمد للشهادة",
     tip_trainer_name: "المدرب المسؤول المعتمد",
@@ -462,6 +489,14 @@ const translations = {
     tip_next_record: "Next Record",
     tip_widest_name: "Jump to longest name to test maximum auto-shrink",
     op_btn_widest: "Longest Name",
+    tip_overflow_filter: "Quick filter to show only names overflowing the frame",
+    op_edit_card_title: "Quick Edit Active Record",
+    op_edit_name_label: "Trainee Name on Certificate:",
+    tip_drop_last_word: "Remove the last word from the name to fit the frame",
+    btn_drop_last_word: "Drop Last Word",
+    tip_reset_record: "Restore original name from source file",
+    btn_reset_original: "Reset",
+    op_edit_date_label: "Training Date for This Record (Optional):",
     op_jump_placeholder: "Jump to Trainee...",
     tip_tpl_name: "Active Program Certificate Name",
     tip_trainer_name: "Assigned Trainer",
@@ -1221,10 +1256,7 @@ async function refreshCertificatePreview() {
     if (!res.ok) throw new Error("فشل توليد معاينة الشهادة");
 
     const blob = await res.blob();
-    const url = URL.createObjectURL(blob);
-    if (img) {
-      img.src = url;
-    }
+    setImageBlobUrl(img, blob);
   } catch (err) {
     console.error("Preview error:", err);
     showToast(err.message, "error");
@@ -1534,10 +1566,12 @@ function handleOperatorTemplateSelect(tplId) {
     const tpl = operatorTemplates.find((t) => t.id === tplId);
     operatorActiveTemplate = tpl || null;
   }
+  operatorOverflowFilterActive = false;
   updateOperatorTemplateInfo();
   updateEmptyStateSteps();
   fitOperatorCanvasToScreen();
   refreshOperatorCanvas();
+  scheduleBatchOverflowCheck(true);
 }
 
 function updateOperatorTemplateInfo() {
@@ -1931,8 +1965,10 @@ function applySheetFilters() {
 
   operatorRecords = filtered;
   currentRecordIndex = 0;
+  operatorOverflowFilterActive = false;
   updateRecordControls();
   refreshOperatorCanvas();
+  scheduleBatchOverflowCheck(true);
 }
 
 function handleSheetDateFilterChange(dateVal) {
@@ -1986,8 +2022,10 @@ async function handleExcelFileUpload(files) {
 
     operatorRecords = data.records || [];
     currentRecordIndex = 0;
+    operatorOverflowFilterActive = false;
     updateRecordControls();
     refreshOperatorCanvas();
+    scheduleBatchOverflowCheck(true);
     showToast(`تم تجهيز ${operatorRecords.length} سجل من ملف ${file.name}`, "success");
   } catch (err) {
     console.error("handleExcelFileUpload error:", err);
@@ -2024,9 +2062,10 @@ async function handleExcelSheetChange(sheetName) {
 
   const formData = new FormData();
   formData.append("file", fileInput.files[0]);
+  formData.append("sheet_name", sheetName);
 
   try {
-    const res = await fetch(`/api/data/parse-file?sheet_name=${encodeURIComponent(sheetName)}`, {
+    const res = await fetch("/api/data/parse-file", {
       method: "POST",
       body: formData
     });
@@ -2037,8 +2076,10 @@ async function handleExcelSheetChange(sheetName) {
     populateColumnMappings(data.detected_columns, data.best_name_col, data.best_date_col);
     operatorRecords = data.records || [];
     currentRecordIndex = 0;
+    operatorOverflowFilterActive = false;
     updateRecordControls();
     refreshOperatorCanvas();
+    scheduleBatchOverflowCheck(true);
     showToast(`تم التبديل لورقة ${sheetName} بنجاح (${operatorRecords.length} متدرب)`, "info");
   } catch (err) {
     showToast(err.message, "error");
@@ -2159,8 +2200,10 @@ function applyColumnMapping() {
   }).filter((r) => r.Trainee_Name);
 
   currentRecordIndex = 0;
+  operatorOverflowFilterActive = false;
   updateRecordControls();
   refreshOperatorCanvas();
+  scheduleBatchOverflowCheck(true);
 }
 
 function handleFixedDateChange(val) {
@@ -2263,16 +2306,181 @@ function formatDisplayDate(dateStr, format) {
 // 4. Record Navigation
 // ----------------------------------------------------------
 
+function scheduleBatchOverflowCheck(immediate = false) {
+  if (operatorOverflowCheckTimer) clearTimeout(operatorOverflowCheckTimer);
+  if (!operatorActiveTemplate || !operatorRecords || operatorRecords.length === 0) {
+    operatorOverflowIndices = [];
+    operatorRecordStatusMap = {};
+    operatorOverflowFilterActive = false;
+    updateOverflowFilterUI();
+    return;
+  }
+  operatorOverflowCheckTimer = setTimeout(() => {
+    runBatchOverflowCheck();
+  }, immediate ? 60 : 280);
+}
+
+async function runBatchOverflowCheck() {
+  if (!operatorActiveTemplate || !operatorRecords || operatorRecords.length === 0) {
+    operatorOverflowIndices = [];
+    operatorRecordStatusMap = {};
+    operatorOverflowFilterActive = false;
+    updateOverflowFilterUI();
+    return;
+  }
+  const reqSeq = ++operatorOverflowCheckSeq;
+  const todayStr = new Date().toISOString().split("T")[0];
+  const payloadRecords = operatorRecords.map((rec) => {
+    const rawDate = operatorFixedDate || rec.Training_Date || rec.training_date || todayStr;
+    const displayDate = formatDisplayDate(rawDate, operatorDateFormat);
+    return {
+      trainee_name: rec.Trainee_Name || rec.trainee_name || "",
+      training_date: displayDate,
+      custom_text: rec.Custom_Text || rec.custom_text || "",
+    };
+  });
+
+  try {
+    const res = await fetch("/api/prepress/check-overflow", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        template_config: operatorActiveTemplate,
+        records: payloadRecords,
+      }),
+    });
+    if (!res.ok) return;
+    const data = await res.json();
+    if (reqSeq !== operatorOverflowCheckSeq) return;
+
+    operatorOverflowIndices = Array.isArray(data.overflow_indices) ? data.overflow_indices : [];
+    operatorRecordStatusMap = data.records_status || {};
+
+    if (operatorOverflowIndices.length === 0 && operatorOverflowFilterActive) {
+      operatorOverflowFilterActive = false;
+      showToast(
+        currentLang === "ar" ? "ممتاز! جميع الأسماء الآن مناسبة للإطار." : "All names now fit inside the frame!",
+        "success"
+      );
+    }
+    updateOverflowFilterUI();
+    updateRecordControls();
+  } catch (err) {
+    console.warn("Overflow check failed:", err);
+  }
+}
+
+function updateOverflowFilterUI() {
+  const btn = document.getElementById("op-btn-overflow-filter");
+  const label = document.getElementById("op-overflow-filter-label");
+  const sidebarJumpBtn = document.getElementById("op-btn-sidebar-overflow-jump");
+  const sidebarJumpLabel = document.getElementById("op-sidebar-overflow-jump-label");
+  const warningBox = document.getElementById("op-shrink-warning-box");
+  const warningText = document.getElementById("op-shrink-warning-text");
+
+  const hasData = Boolean(operatorActiveTemplate && operatorRecords && operatorRecords.length > 0);
+  const count = operatorOverflowIndices.length;
+
+  if (btn && label) {
+    if (!hasData) {
+      btn.classList.add("hidden");
+    } else if (count > 0) {
+      btn.classList.remove("hidden");
+      btn.disabled = false;
+      if (operatorOverflowFilterActive) {
+        btn.className = "px-2.5 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white border border-rose-300 ring-2 ring-rose-300/60 text-xs font-bold flex items-center gap-1.5 transition whitespace-nowrap shadow-sm";
+        label.textContent = currentLang === "ar"
+          ? `فلتر التجاوز (${count}) ✕`
+          : `Overflow Filter (${count}) ✕`;
+      } else {
+        btn.className = "px-2.5 py-1.5 rounded-lg bg-rose-500/25 hover:bg-rose-500/40 text-rose-100 border border-rose-400/60 text-xs font-bold flex items-center gap-1.5 transition whitespace-nowrap animate-pulse";
+        label.textContent = currentLang === "ar"
+          ? `${count} تجاوز الإطار`
+          : `${count} Overflow`;
+      }
+    } else {
+      btn.classList.remove("hidden");
+      btn.disabled = true;
+      btn.className = "px-2.5 py-1.5 rounded-lg bg-emerald-500/20 text-emerald-200 border border-emerald-400/40 text-xs font-bold flex items-center gap-1.5 whitespace-nowrap cursor-default";
+      label.textContent = currentLang === "ar" ? "الكل مناسب ✓" : "All Fit ✓";
+    }
+  }
+
+  if (sidebarJumpBtn && sidebarJumpLabel) {
+    if (hasData && count > 0) {
+      sidebarJumpBtn.classList.remove("hidden");
+      sidebarJumpLabel.textContent = operatorOverflowFilterActive
+        ? (currentLang === "ar" ? "إلغاء فلتر التجاوز (عرض الكل)" : "Show All Records")
+        : (currentLang === "ar" ? `فلتر الأسماء المتجاوزة فقط (${count})` : `Filter Overflow Names Only (${count})`);
+      if (warningBox) warningBox.classList.remove("hidden");
+      if (warningText && !operatorRecordStatusMap[String(currentRecordIndex)]?.is_overflow) {
+        warningText.textContent = currentLang === "ar"
+          ? `يوجد ${count} اسم يتجاوز إطار الطباعة في هذه الدفعة. استخدم الفلتر السريع لمراجعتها وتعديلها.`
+          : `${count} name(s) in this batch overflow the print frame. Use Quick Filter to review and edit them.`;
+      }
+    } else {
+      sidebarJumpBtn.classList.add("hidden");
+    }
+  }
+
+  if (typeof lucide !== "undefined") lucide.createIcons();
+}
+
+function activateOverflowFilter() {
+  if (operatorOverflowFilterActive) {
+    toggleOverflowFilter();
+    return;
+  }
+  if (!operatorOverflowIndices || operatorOverflowIndices.length === 0) return;
+  operatorOverflowFilterActive = true;
+  if (!operatorOverflowIndices.includes(currentRecordIndex)) {
+    currentRecordIndex = operatorOverflowIndices[0];
+  }
+  updateOverflowFilterUI();
+  updateRecordControls();
+  refreshOperatorCanvas(true);
+  const nameInput = document.getElementById("op-edit-trainee-name");
+  if (nameInput) nameInput.focus();
+}
+
+function toggleOverflowFilter() {
+  if (!operatorOverflowIndices || operatorOverflowIndices.length === 0) {
+    operatorOverflowFilterActive = false;
+    updateOverflowFilterUI();
+    updateRecordControls();
+    return;
+  }
+  operatorOverflowFilterActive = !operatorOverflowFilterActive;
+  if (operatorOverflowFilterActive && !operatorOverflowIndices.includes(currentRecordIndex)) {
+    currentRecordIndex = operatorOverflowIndices[0];
+  }
+  updateOverflowFilterUI();
+  updateRecordControls();
+  refreshOperatorCanvas(true);
+}
+
 function prevRecord() {
   if (operatorRecords.length === 0) return;
-  currentRecordIndex = (currentRecordIndex - 1 + operatorRecords.length) % operatorRecords.length;
+  if (operatorOverflowFilterActive && operatorOverflowIndices.length > 0) {
+    const pos = operatorOverflowIndices.indexOf(currentRecordIndex);
+    const nextPos = pos <= 0 ? operatorOverflowIndices.length - 1 : pos - 1;
+    currentRecordIndex = operatorOverflowIndices[nextPos];
+  } else {
+    currentRecordIndex = (currentRecordIndex - 1 + operatorRecords.length) % operatorRecords.length;
+  }
   updateRecordControls();
   refreshOperatorCanvas();
 }
 
 function nextRecord() {
   if (operatorRecords.length === 0) return;
-  currentRecordIndex = (currentRecordIndex + 1) % operatorRecords.length;
+  if (operatorOverflowFilterActive && operatorOverflowIndices.length > 0) {
+    const pos = operatorOverflowIndices.indexOf(currentRecordIndex);
+    const nextPos = pos === -1 || pos >= operatorOverflowIndices.length - 1 ? 0 : pos + 1;
+    currentRecordIndex = operatorOverflowIndices[nextPos];
+  } else {
+    currentRecordIndex = (currentRecordIndex + 1) % operatorRecords.length;
+  }
   updateRecordControls();
   refreshOperatorCanvas();
 }
@@ -2283,6 +2491,126 @@ function jumpToRecord(idx) {
   currentRecordIndex = i;
   updateRecordControls();
   refreshOperatorCanvas();
+}
+
+function syncActiveRecordEditor() {
+  const card = document.getElementById("op-record-editor-card");
+  const nameInput = document.getElementById("op-edit-trainee-name");
+  const dateInput = document.getElementById("op-edit-trainee-date");
+  const statusPill = document.getElementById("op-edit-status-pill");
+  const dropBtn = document.getElementById("op-btn-drop-last-word");
+  const resetBtn = document.getElementById("op-btn-reset-record");
+
+  if (!card) return;
+  const rec = operatorRecords.length > 0 ? operatorRecords[currentRecordIndex] : null;
+  if (!rec) {
+    card.classList.add("hidden");
+    return;
+  }
+  card.classList.remove("hidden");
+
+  const activeName = rec.Trainee_Name || rec.trainee_name || "";
+  const activeDate = rec.Training_Date || rec.training_date || "";
+  const isModified = Boolean(
+    (rec._original_name !== undefined && rec._original_name !== activeName) ||
+    (rec._original_date !== undefined && rec._original_date !== activeDate)
+  );
+  const recStatus = operatorRecordStatusMap[String(currentRecordIndex)];
+  const isOverflow = Boolean(recStatus && recStatus.is_overflow);
+
+  if (nameInput && document.activeElement !== nameInput) {
+    nameInput.value = activeName;
+  }
+  if (dateInput && document.activeElement !== dateInput) {
+    dateInput.value = activeDate;
+  }
+
+  if (dropBtn) {
+    const wordCount = activeName.trim().split(/\s+/).filter(Boolean).length;
+    dropBtn.disabled = wordCount <= 1;
+    dropBtn.classList.toggle("opacity-40", wordCount <= 1);
+    dropBtn.classList.toggle("cursor-not-allowed", wordCount <= 1);
+  }
+
+  if (resetBtn) {
+    resetBtn.classList.toggle("hidden", !isModified);
+  }
+
+  if (statusPill) {
+    if (isOverflow) {
+      statusPill.classList.remove("hidden");
+      statusPill.className = "text-[10px] px-2 py-0.5 rounded-full font-bold bg-rose-100 text-rose-700 border border-rose-200";
+      statusPill.textContent = currentLang === "ar" ? "تجاوز الإطار" : "Overflow";
+    } else if (isModified) {
+      statusPill.classList.remove("hidden");
+      statusPill.className = "text-[10px] px-2 py-0.5 rounded-full font-bold bg-sky-100 text-sky-700 border border-sky-200";
+      statusPill.textContent = currentLang === "ar" ? "معدّل ✓" : "Edited ✓";
+    } else if (recStatus) {
+      statusPill.classList.remove("hidden");
+      statusPill.className = "text-[10px] px-2 py-0.5 rounded-full font-bold bg-emerald-100 text-emerald-700 border border-emerald-200";
+      statusPill.textContent = currentLang === "ar" ? "مناسب ✓" : "Fits ✓";
+    } else {
+      statusPill.classList.add("hidden");
+    }
+  }
+}
+
+function handleActiveNameInput(val) {
+  const rec = operatorRecords[currentRecordIndex];
+  if (!rec) return;
+  if (rec._original_name === undefined) {
+    rec._original_name = rec.Trainee_Name || rec.trainee_name || "";
+  }
+  rec.Trainee_Name = val;
+  rec.trainee_name = val;
+  updateRecordControls();
+  refreshOperatorCanvas();
+  scheduleBatchOverflowCheck(false);
+}
+
+function dropLastWordFromActiveName() {
+  const rec = operatorRecords[currentRecordIndex];
+  if (!rec) return;
+  const current = String(rec.Trainee_Name || rec.trainee_name || "").trim();
+  const words = current.split(/\s+/).filter(Boolean);
+  if (words.length <= 1) return;
+  words.pop();
+  const shortened = words.join(" ");
+  const nameInput = document.getElementById("op-edit-trainee-name");
+  if (nameInput) nameInput.value = shortened;
+  handleActiveNameInput(shortened);
+}
+
+function handleActiveDateInput(val) {
+  const rec = operatorRecords[currentRecordIndex];
+  if (!rec) return;
+  if (rec._original_date === undefined) {
+    rec._original_date = rec.Training_Date || rec.training_date || "";
+  }
+  rec.Training_Date = val;
+  rec.training_date = val;
+  updateRecordControls();
+  refreshOperatorCanvas();
+}
+
+function resetActiveRecordEdits() {
+  const rec = operatorRecords[currentRecordIndex];
+  if (!rec) return;
+  if (rec._original_name !== undefined) {
+    rec.Trainee_Name = rec._original_name;
+    rec.trainee_name = rec._original_name;
+  }
+  if (rec._original_date !== undefined) {
+    rec.Training_Date = rec._original_date;
+    rec.training_date = rec._original_date;
+  }
+  const nameInput = document.getElementById("op-edit-trainee-name");
+  if (nameInput) nameInput.value = rec.Trainee_Name || "";
+  const dateInput = document.getElementById("op-edit-trainee-date");
+  if (dateInput) dateInput.value = rec.Training_Date || "";
+  updateRecordControls();
+  refreshOperatorCanvas(true);
+  scheduleBatchOverflowCheck(true);
 }
 
 function updateRecordControls() {
@@ -2301,13 +2629,26 @@ function updateRecordControls() {
   const btnWidest = document.getElementById("op-btn-widest-name");
 
   const total = operatorRecords.length;
+  const filterList = (operatorOverflowFilterActive && operatorOverflowIndices.length > 0)
+    ? operatorOverflowIndices
+    : null;
+  const navCount = filterList ? filterList.length : total;
 
-  if (btnPrev) btnPrev.disabled = total <= 1;
-  if (btnNext) btnNext.disabled = total <= 1;
+  if (btnPrev) btnPrev.disabled = navCount <= 1;
+  if (btnNext) btnNext.disabled = navCount <= 1;
   if (btnWidest) btnWidest.disabled = total === 0;
 
   if (counterEl) {
-    counterEl.textContent = total > 0 ? (currentLang === "en" ? `Record ${currentRecordIndex + 1} of ${total}` : `سجل ${currentRecordIndex + 1} من ${total}`) : (currentLang === "en" ? `Record 0 of 0` : `سجل 0 من 0`);
+    if (filterList) {
+      const pos = Math.max(0, filterList.indexOf(currentRecordIndex)) + 1;
+      counterEl.textContent = currentLang === "en"
+        ? `Overflow ${pos} of ${filterList.length}`
+        : `تجاوز ${pos} من ${filterList.length}`;
+    } else {
+      counterEl.textContent = total > 0
+        ? (currentLang === "en" ? `Record ${currentRecordIndex + 1} of ${total}` : `سجل ${currentRecordIndex + 1} من ${total}`)
+        : (currentLang === "en" ? `Record 0 of 0` : `سجل 0 من 0`);
+    }
   }
 
   if (readinessBadge) {
@@ -2316,12 +2657,16 @@ function updateRecordControls() {
 
   if (jumpSel) {
     jumpSel.innerHTML = total === 0 ? `<option value="">${t("op_no_records")}</option>` : "";
-    operatorRecords.forEach((r, idx) => {
+    const indicesToShow = filterList || operatorRecords.map((_, idx) => idx);
+    indicesToShow.forEach((idx) => {
+      const r = operatorRecords[idx];
+      if (!r) return;
       const opt = document.createElement("option");
       opt.value = idx;
       const defaultTrainee = currentLang === "en" ? `Trainee ${idx + 1}` : `متدرب ${idx + 1}`;
       const name = r.Trainee_Name || r.trainee_name || defaultTrainee;
-      opt.textContent = `${idx + 1}. ${name}`;
+      const isOv = Boolean(operatorRecordStatusMap[String(idx)]?.is_overflow);
+      opt.textContent = `${isOv ? "⚠ " : ""}${idx + 1}. ${name}`;
       jumpSel.appendChild(opt);
     });
     jumpSel.value = total > 0 ? currentRecordIndex : "";
@@ -2359,6 +2704,8 @@ function updateRecordControls() {
     const rawDate = operatorFixedDate || (activeRecord ? (activeRecord.Training_Date || activeRecord.training_date) : "") || todayStr;
     topDate.textContent = formatDisplayDate(rawDate, operatorDateFormat);
   }
+
+  syncActiveRecordEditor();
 }
 
 function jumpToWidestName() {
@@ -2378,7 +2725,9 @@ function jumpToWidestName() {
     }
   });
 
+  operatorOverflowFilterActive = false;
   currentRecordIndex = widestIdx;
+  updateOverflowFilterUI();
   updateRecordControls();
   refreshOperatorCanvas(true);
 
@@ -2392,6 +2741,9 @@ function resetOperatorData() {
   operatorFixedDate = "";
   operatorSelectedCompany = "";
   operatorActiveTemplate = null;
+  operatorOverflowIndices = [];
+  operatorRecordStatusMap = {};
+  operatorOverflowFilterActive = false;
 
   const compFilter = document.getElementById("op-company-filter");
   if (compFilter) compFilter.value = "";
@@ -2406,6 +2758,7 @@ function resetOperatorData() {
   const exLabel = document.getElementById("op-excel-filename-label");
   if (exLabel) exLabel.textContent = t("op_drop_excel");
 
+  updateOverflowFilterUI();
   updateEmptyStateSteps();
   updateRecordControls();
   fitOperatorCanvasToScreen();
@@ -2661,6 +3014,15 @@ async function exportBatchSubmit() {
 
     const exportedCount = response.headers.get("X-Exported-Count") || formattedRecords.length;
     const warningsCount = response.headers.get("X-Warnings-Count") || "0";
+    const rawDiskHeader = response.headers.get("X-Disk-Filename") || "";
+    let diskFilename = downloadFilename;
+    if (rawDiskHeader) {
+      try {
+        diskFilename = decodeURIComponent(rawDiskHeader);
+      } catch (_) {
+        diskFilename = rawDiskHeader;
+      }
+    }
 
     // Immediate Browser File Download (Stage 1 Complete)
     const blob = await response.blob();
@@ -2718,9 +3080,10 @@ async function exportBatchSubmit() {
 
       const syncPayload = {
         filename: downloadFilename,
+        disk_filename: diskFilename,
         template_name: operatorActiveTemplate.name || "",
         updates: formattedRecords.map((r) => ({
-          trainee_name: r.trainee_name,
+          trainee_name: r._original_name || r.trainee_name,
           template_name: operatorActiveTemplate.name || "",
         })),
         total_records: formattedRecords.length,
@@ -3047,13 +3410,15 @@ async function doRenderOperatorCanvas() {
       } else {
         shrinkBadge.className = "text-[11px] px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 font-bold border border-emerald-200 whitespace-nowrap";
         shrinkBadge.textContent = t("badge_optimal_fit");
-        if (warningBox) warningBox.classList.add("hidden");
+        if (warningBox && operatorOverflowIndices.length === 0) {
+          warningBox.classList.add("hidden");
+        }
       }
     }
+    updateOverflowFilterUI();
 
     const blob = await res.blob();
-    const objectUrl = URL.createObjectURL(blob);
-    if (img) img.src = objectUrl;
+    setImageBlobUrl(img, blob);
   } catch (err) {
     console.error("Operator canvas render error:", err);
   } finally {
@@ -3150,7 +3515,7 @@ async function toggleDesignerLivePreview() {
       });
       if (res.ok) {
         const blob = await res.blob();
-        baseImg.src = URL.createObjectURL(blob);
+        setImageBlobUrl(baseImg, blob);
       }
     } catch (e) {
       console.error("True preview error:", e);
@@ -4880,12 +5245,8 @@ async function renderLivePdfPreview() {
     }
 
     const blob = await res.blob();
-    const objectUrl = URL.createObjectURL(blob);
-
     const baseImg = document.getElementById("canvas-base-img");
-    if (baseImg) {
-      baseImg.src = objectUrl;
-    }
+    setImageBlobUrl(baseImg, blob);
 
     showToast(t("toast_rendered_300dpi"), "success");
   } catch (err) {
@@ -5848,9 +6209,7 @@ async function previewSignatureUpload(files) {
     const isVector = res.headers.get("X-Is-Vector") === "True";
 
     const blob = await res.blob();
-    const objectUrl = URL.createObjectURL(blob);
-
-    previewImg.src = objectUrl;
+    setImageBlobUrl(previewImg, blob);
     previewImg.classList.remove("hidden");
     trimDetails.classList.remove("hidden");
 
@@ -5978,10 +6337,11 @@ function showToast(message, type = "info") {
 
   toast.classList.add(...bgClass.split(" "));
 
-  toast.innerHTML = `
-    <i data-lucide="${iconName}" class="w-5 h-5 shrink-0"></i>
-    <span class="flex-1">${message}</span>
-  `;
+  toast.innerHTML = `<i data-lucide="${iconName}" class="w-5 h-5 shrink-0"></i>`;
+  const msgSpan = document.createElement("span");
+  msgSpan.className = "flex-1";
+  msgSpan.textContent = String(message ?? "");
+  toast.appendChild(msgSpan);
 
   container.appendChild(toast);
   lucide.createIcons();

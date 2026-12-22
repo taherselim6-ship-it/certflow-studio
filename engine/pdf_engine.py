@@ -528,3 +528,106 @@ def generate_certificate_pdf(
     pdf_bytes = doc.tobytes(garbage=4, deflate=True)
     doc.close()
     return pdf_bytes
+
+
+def check_batch_overflow(
+    template_config: Dict[str, Any],
+    records: List[Dict[str, Any]],
+) -> Dict[str, Any]:
+    """
+    Fast single-line prepress overflow & shrink scan across all records
+    using exact PyMuPDF font metrics without rendering PNGs/PDFs.
+    """
+    fields = template_config.get("fields", [])
+    available_fonts = font_manager.list_fonts()
+    fallback_font_path = (
+        Path(available_fonts[0]["path"])
+        if available_fonts
+        else (font_manager.FONTS_DIR / "Cairo-Regular.ttf")
+    )
+
+    font_path_cache: Dict[str, str] = {}
+
+    def _resolve_font(font_hint: str) -> str:
+        if font_hint not in font_path_cache:
+            found = font_manager.get_font_path(font_hint)
+            font_path_cache[font_hint] = str(found if found else fallback_font_path)
+        return font_path_cache[font_hint]
+
+    overflow_indices: List[int] = []
+    shrunk_indices: List[int] = []
+    records_status: Dict[str, Dict[str, Any]] = {}
+
+    for idx, rec in enumerate(records):
+        is_rec_overflow = False
+        is_rec_shrunk = False
+        max_shrink_pct = 0.0
+        overflow_fields: List[str] = []
+
+        for field in fields:
+            field_id = field.get("id")
+            if not field_id:
+                continue
+
+            raw_val = rec.get(field_id)
+            if raw_val is None and field_id == "trainee_name":
+                raw_val = rec.get("Trainee_Name")
+            elif raw_val is None and field_id == "training_date":
+                raw_val = rec.get("Training_Date")
+            elif raw_val is None and field_id == "custom_text":
+                raw_val = rec.get("Custom_Text")
+
+            text_val = str(raw_val if raw_val is not None else field.get("default_text", "")).strip()
+            if not text_val:
+                continue
+
+            w_mm = float(field.get("width_mm", 100.0))
+            frame_width_pt = mm_to_pt(w_mm)
+
+            is_ar = text_shaper.is_arabic_text(text_val)
+            if is_ar:
+                font_name_hint = field.get("font_family", "Cairo Regular")
+            else:
+                font_name_hint = field.get("english_font") or field.get("font_family", "Cairo Regular")
+
+            font_file_str = _resolve_font(font_name_hint)
+            target_size = float(field.get("font_size", 24.0))
+            max_shrink = float(field.get("max_shrink_percent", 20.0))
+
+            layout = text_shaper.calculate_text_layout(
+                text=text_val,
+                font_path=font_file_str,
+                target_fontsize=target_size,
+                frame_width_pt=frame_width_pt,
+                max_shrink_percent=max_shrink,
+            )
+
+            applied_shrink = float(layout.get("applied_shrink_percent", 0.0))
+            if applied_shrink > 0.0:
+                is_rec_shrunk = True
+                if applied_shrink > max_shrink_pct:
+                    max_shrink_pct = applied_shrink
+            if layout.get("is_overflow", False):
+                is_rec_overflow = True
+                overflow_fields.append(field_id)
+
+        if is_rec_overflow:
+            overflow_indices.append(idx)
+        elif is_rec_shrunk:
+            shrunk_indices.append(idx)
+
+        records_status[str(idx)] = {
+            "is_overflow": is_rec_overflow,
+            "is_shrunk": is_rec_shrunk,
+            "max_shrink_percent": round(max_shrink_pct, 1),
+            "overflow_fields": overflow_fields,
+        }
+
+    return {
+        "total_checked": len(records),
+        "overflow_count": len(overflow_indices),
+        "shrunk_count": len(shrunk_indices),
+        "overflow_indices": overflow_indices,
+        "shrunk_indices": shrunk_indices,
+        "records_status": records_status,
+    }

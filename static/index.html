@@ -185,6 +185,12 @@
               <span class="hidden md:inline" data-i18n="op_btn_widest">أطول اسم</span>
             </button>
 
+            <!-- Quick Overflow Filter Button -->
+            <button id="op-btn-overflow-filter" onclick="toggleOverflowFilter()" class="hidden px-2.5 py-1.5 rounded-lg bg-rose-500/25 hover:bg-rose-500/40 text-rose-100 border border-rose-400/50 text-xs font-bold flex items-center gap-1.5 transition whitespace-nowrap" title="فلتر سريع للأسماء التي تتجاوز الإطار" data-i18n-title="tip_overflow_filter">
+              <i data-lucide="alert-triangle" class="w-3.5 h-3.5 text-rose-300 shrink-0"></i>
+              <span id="op-overflow-filter-label">0 تجاوز الإطار</span>
+            </button>
+
             <!-- Trainee Search / Quick Jump Dropdown -->
             <div class="relative ms-1 hidden lg:block">
               <select id="op-trainee-jump-select" onchange="jumpToRecord(this.value)" class="bg-black/25 hover:bg-black/35 text-white text-xs font-semibold rounded-lg px-2.5 py-1.5 border border-white/20 focus:outline-none focus:border-brand-secondary min-w-[180px] max-w-[260px] truncate">
@@ -503,6 +509,41 @@
 
           </div>
 
+          <!-- SECTION 2.5: Active Record Quick Edit (Single-Line Fix & Live Preview) -->
+          <div id="op-record-editor-card" class="hidden bg-white p-3.5 rounded-2xl border border-slate-200/90 shadow-xs space-y-2.5">
+            <div class="flex items-center justify-between gap-2">
+              <div class="flex items-center gap-1.5 text-xs font-bold text-slate-800">
+                <i data-lucide="pencil" class="w-3.5 h-3.5 text-brand-primary"></i>
+                <span data-i18n="op_edit_card_title">تعديل السجل الحالي</span>
+              </div>
+              <span id="op-edit-status-pill" class="hidden text-[10px] px-2 py-0.5 rounded-full font-bold"></span>
+            </div>
+
+            <!-- Editable Trainee Name -->
+            <div>
+              <label class="block text-[11px] font-bold text-slate-600 mb-1" for="op-edit-trainee-name" data-i18n="op_edit_name_label">اسم المتدرب في الشهادة:</label>
+              <input type="text" id="op-edit-trainee-name" oninput="handleActiveNameInput(this.value)" placeholder="اسم المتدرب..." class="w-full px-3 py-1.5 text-xs rounded-xl border border-slate-200 bg-slate-50/60 focus:bg-white font-bold text-slate-800 focus:outline-none focus:border-brand-secondary transition">
+            </div>
+
+            <!-- Quick Action Helpers (Drop Last Word / Reset) -->
+            <div class="flex items-center gap-2">
+              <button type="button" id="op-btn-drop-last-word" onclick="dropLastWordFromActiveName()" class="flex-1 px-2.5 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 text-[11px] font-bold flex items-center justify-center gap-1.5 transition" title="حذف آخر كلمة من الاسم لتقليل العرض" data-i18n-title="tip_drop_last_word">
+                <i data-lucide="scissors" class="w-3.5 h-3.5 text-amber-600 shrink-0"></i>
+                <span data-i18n="btn_drop_last_word">حذف الاسم الأخير</span>
+              </button>
+              <button type="button" id="op-btn-reset-record" onclick="resetActiveRecordEdits()" class="hidden px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 text-[11px] font-bold flex items-center justify-center gap-1 transition" title="استرجاع الاسم الأصلي من الملف" data-i18n-title="tip_reset_record">
+                <i data-lucide="rotate-ccw" class="w-3 h-3 shrink-0"></i>
+                <span data-i18n="btn_reset_original">الأصلي</span>
+              </button>
+            </div>
+
+            <!-- Editable Training Date (Per-Record Override) -->
+            <div>
+              <label class="block text-[10px] font-bold text-slate-500 mb-0.5" for="op-edit-trainee-date" data-i18n="op_edit_date_label">تاريخ الشهادة لهذا المتدرب (اختياري):</label>
+              <input type="text" id="op-edit-trainee-date" oninput="handleActiveDateInput(this.value)" placeholder="YYYY-MM-DD" class="w-full px-2.5 py-1 text-[11px] rounded-lg border border-slate-200 bg-slate-50/50 focus:bg-white font-mono text-slate-700 focus:outline-none focus:border-brand-secondary transition">
+            </div>
+          </div>
+
           <!-- SECTION 3: Data Hygiene & Formatting Controls -->
           <div class="bg-slate-50/70 p-3.5 rounded-2xl border border-slate-200/80 space-y-3">
             
@@ -541,9 +582,15 @@
                   0 متدرب جاهز للتوليد
                 </span>
               </div>
-              <div id="op-shrink-warning-box" class="hidden bg-amber-50 border border-brand-warning/40 text-amber-900 px-3 py-2 rounded-xl text-[11px] flex items-center gap-2">
-                <i data-lucide="alert-triangle" class="w-4 h-4 text-brand-warning shrink-0"></i>
-                <span id="op-shrink-warning-text" data-i18n="op_shrink_warning_default">تم تحجيم بعض الأسماء الطويلة تلقائياً لضمان عدم الخروج عن الإطار.</span>
+              <div id="op-shrink-warning-box" class="hidden bg-amber-50 border border-brand-warning/40 text-amber-900 px-3 py-2 rounded-xl text-[11px] flex flex-col gap-2">
+                <div class="flex items-center gap-2">
+                  <i data-lucide="alert-triangle" class="w-4 h-4 text-brand-warning shrink-0"></i>
+                  <span id="op-shrink-warning-text" data-i18n="op_shrink_warning_default">تم تحجيم بعض الأسماء الطويلة تلقائياً لضمان عدم الخروج عن الإطار.</span>
+                </div>
+                <button type="button" id="op-btn-sidebar-overflow-jump" onclick="activateOverflowFilter()" class="hidden w-full py-1.5 px-2.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-bold flex items-center justify-center gap-1.5 transition shadow-xs">
+                  <i data-lucide="filter" class="w-3.5 h-3.5"></i>
+                  <span id="op-sidebar-overflow-jump-label">عرض الأسماء المتجاوزة فقط</span>
+                </button>
               </div>
             </div>
 

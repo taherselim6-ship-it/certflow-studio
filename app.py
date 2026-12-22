@@ -20,6 +20,20 @@ from engine.excel_template import generate_standard_excel_template
 logger = logging.getLogger("certflow.app")
 
 BASE_DIR = Path(__file__).resolve().parent
+MAX_UPLOAD_BYTES = 25 * 1024 * 1024  # 25 MB limit per uploaded file
+
+
+async def read_upload_limited(upload: UploadFile, max_bytes: int = MAX_UPLOAD_BYTES) -> bytes:
+    """Reads an uploaded file with an upper size limit to protect server memory."""
+    data = await upload.read(max_bytes + 1)
+    if len(data) > max_bytes:
+        mb = max_bytes // (1024 * 1024)
+        raise HTTPException(
+            status_code=413,
+            detail=f"حجم الملف يتجاوز الحد الأقصى المسموح به ({mb} ميجابايت).",
+        )
+    return data
+
 
 def safe_cleanup_file(path_str: str) -> None:
     """Safely cleans up temporary export files after response has finished streaming (FIX 4)."""
@@ -58,12 +72,19 @@ app = FastAPI(
     version="1.0.0"
 )
 
-# Enable CORS for local workflows
+# Enable CORS safely for local & deployed origins
+_env_origins = [o.strip().rstrip("/") for o in os.getenv("ALLOWED_ORIGINS", "").split(",") if o.strip()]
+_render_url = (os.getenv("RENDER_EXTERNAL_URL") or "").strip().rstrip("/")
+_allowed_origins = list(dict.fromkeys([
+    *([_render_url] if _render_url else []),
+    *_env_origins,
+]))
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
+    allow_origins=_allowed_origins,
+    allow_origin_regex=r"^https?://(localhost|127\.0\.0\.1)(:\d+)?$|^https://[a-z0-9-]+\.onrender\.com$",
+    allow_credentials=False,
+    allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
     allow_headers=["*"],
 )
 
@@ -150,7 +171,7 @@ async def upload_fonts(
             errors.append(f"{filename}: صيغة غير مدعومة ({ext}). يُسمح فقط بملفات .ttf أو .otf")
             continue
 
-        content = await f.read()
+        content = await read_upload_limited(f)
         if len(content) == 0:
             errors.append(f"{filename}: الملف فارغ")
             continue
@@ -286,7 +307,7 @@ async def create_trainer(
     sig_bytes = None
     sig_filename = None
     if signature_file and signature_file.filename:
-        sig_bytes = await signature_file.read()
+        sig_bytes = await read_upload_limited(signature_file)
         sig_filename = signature_file.filename
 
     try:
@@ -321,8 +342,10 @@ async def update_trainer(
 ):
     check_storage_write_allowed()
     sig_bytes = None
+    sig_filename = None
     if signature_file and signature_file.filename:
-        sig_bytes = await signature_file.read()
+        sig_bytes = await read_upload_limited(signature_file)
+        sig_filename = signature_file.filename
 
     try:
         record = trainer_manager.update_trainer(
@@ -333,6 +356,7 @@ async def update_trainer(
             time_col=time_col,
             scale=scale,
             signature_bytes=sig_bytes,
+            signature_filename=sig_filename,
             script_url=script_url
         )
 
@@ -379,7 +403,7 @@ async def preview_signature(file: UploadFile = File(...)):
     Supports Vector PDF, Transparent PNG, and Opaque JPG/PNG.
     Always returns transparent PNG stream with bounding box dimension headers.
     """
-    content = await file.read()
+    content = await read_upload_limited(file)
     if len(content) == 0:
         raise HTTPException(status_code=400, detail="الملف فارغ")
 
@@ -444,7 +468,7 @@ async def inspect_boxes_endpoint(file: UploadFile = File(...)):
     """
     Inspects prepress boxes (MediaBox, BleedBox, TrimBox, CropBox) of an uploaded base PDF.
     """
-    content = await file.read()
+    content = await read_upload_limited(file)
     if not content:
         raise HTTPException(status_code=400, detail="الملف فارغ")
     try:
@@ -547,8 +571,9 @@ async def preview_certificate_post(req: PreviewRequest):
         if req.trainer_id:
             data["trainer_id"] = req.trainer_id
 
-        png_bytes, metrics = pdf_engine.render_certificate_preview(
-            config, data, show_trim_guide=req.show_trim_guide, dpi=req.dpi, return_metrics=True
+        png_bytes, metrics = await asyncio.to_thread(
+            pdf_engine.render_certificate_preview,
+            config, data, req.show_trim_guide, req.dpi, True
         )
         headers = {
             "X-Text-Shrunk": "true" if metrics.get("is_shrunk") else "false",
@@ -559,6 +584,29 @@ async def preview_certificate_post(req: PreviewRequest):
         return Response(content=png_bytes, media_type="image/png", headers=headers)
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"فشل توليد المعاينة: {str(e)}")
+
+
+class OverflowCheckRequest(BaseModel):
+    template_config: Optional[Dict[str, Any]] = None
+    template_id: Optional[str] = None
+    records: List[Dict[str, Any]]
+
+
+@app.post("/api/prepress/check-overflow")
+async def check_overflow_endpoint(req: OverflowCheckRequest):
+    """
+    Fast single-line prepress overflow check across all records in a batch.
+    Returns exact overflow_indices, shrunk_indices, and per-record metrics.
+    """
+    config = req.template_config
+    if not config and req.template_id:
+        config = template_manager.get_template(req.template_id)
+    if not config:
+        raise HTTPException(status_code=400, detail="يرجى تحديد إعدادات قالب الشهادة")
+    try:
+        return await asyncio.to_thread(pdf_engine.check_batch_overflow, config, req.records or [])
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"فشل فحص تجاوز النصوص: {str(e)}")
 
 
 # ==========================================
@@ -630,7 +678,7 @@ async def upload_base_pdf(file: UploadFile = File(...)):
     and generates a high-res preview image for the visual canvas.
     """
     check_storage_write_allowed()
-    content = await file.read()
+    content = await read_upload_limited(file)
     if not content:
         raise HTTPException(status_code=400, detail="الملف فارغ")
     try:
@@ -710,7 +758,7 @@ async def parse_file_endpoint(
     Parses uploaded Excel (.xlsx, .xls) or CSV file with sheet selection,
     auto-column detection, and text hygiene.
     """
-    content = await file.read()
+    content = await read_upload_limited(file)
     if not content:
         raise HTTPException(status_code=400, detail="الملف فارغ")
     try:
@@ -844,6 +892,7 @@ class BatchExportRequest(BaseModel):
 
 class CloudSyncRequest(BaseModel):
     filename: str
+    disk_filename: Optional[str] = None
     template_name: str
     updates: List[Dict[str, str]]
     total_records: int = 0
@@ -867,9 +916,12 @@ async def sync_apps_script_endpoint(req: AppsScriptSyncRequest):
     Synchronizes generated certificate template names back to Google Apps Script (doPost).
     Expected payload: {"sheet_url": "...", "updates": [{"trainee_name": "...", "template_name": "..."}, ...]}
     """
-    clean_url = req.script_url.strip()
-    if not clean_url:
-        raise HTTPException(status_code=400, detail="رابط Google Apps Script مطلوب")
+    try:
+        clean_url = data_loader.validate_google_url(
+            req.script_url, allowed_hosts=data_loader.ALLOWED_APPS_SCRIPT_HOSTS
+        )
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
 
     clean_sheet_url = req.sheet_url.strip() if req.sheet_url else ""
     if "script.google.com" in clean_sheet_url or "script.googleusercontent.com" in clean_sheet_url:
@@ -970,7 +1022,8 @@ async def export_batch_endpoint(req: BatchExportRequest):
         drive_folder_url = req.drive_folder_url or global_settings.get("drive_folder_url")
         drive_folder_id = req.drive_folder_id or global_settings.get("drive_folder_id")
 
-        result = batch_exporter.execute_batch_export(
+        result = await asyncio.to_thread(
+            batch_exporter.execute_batch_export,
             template_config=config,
             records=req.records,
             export_mode=req.export_mode,
@@ -987,6 +1040,7 @@ async def export_batch_endpoint(req: BatchExportRequest):
 
         file_path = result["file_path"]
         filename = result["filename"]
+        disk_filename = result.get("disk_filename") or Path(file_path).name
         media_type = result["media_type"]
         apps_script_synced = "true" if result.get("apps_script_synced") else "false"
         apps_script_updated = str(result.get("apps_script_updated", 0))
@@ -1010,7 +1064,8 @@ async def export_batch_endpoint(req: BatchExportRequest):
             background=cleanup_task,
             headers={
                 "Content-Disposition": content_disposition,
-                "Access-Control-Expose-Headers": "Content-Disposition, X-Exported-Count, X-Warnings-Count, X-Apps-Script-Synced, X-Apps-Script-Updated, X-Apps-Script-Skipped, X-Apps-Script-Error, X-Drive-Saved, X-Drive-File-Url, X-Drive-Error",
+                "Access-Control-Expose-Headers": "Content-Disposition, X-Disk-Filename, X-Exported-Count, X-Warnings-Count, X-Apps-Script-Synced, X-Apps-Script-Updated, X-Apps-Script-Skipped, X-Apps-Script-Error, X-Drive-Saved, X-Drive-File-Url, X-Drive-Error",
+                "X-Disk-Filename": urllib.parse.quote(disk_filename),
                 "X-Exported-Count": str(result["exported_count"]),
                 "X-Warnings-Count": str(result["warnings_count"]),
                 "X-Apps-Script-Synced": apps_script_synced,
@@ -1061,8 +1116,10 @@ async def export_batch_cloud_sync_endpoint(req: CloudSyncRequest):
         drive_folder_url = req.drive_folder_url or global_settings.get("drive_folder_url")
         drive_folder_id = req.drive_folder_id or global_settings.get("drive_folder_id")
 
-        result = batch_exporter.sync_exported_file_to_cloud(
+        result = await asyncio.to_thread(
+            batch_exporter.sync_exported_file_to_cloud,
             filename=req.filename,
+            disk_filename=req.disk_filename,
             template_name=req.template_name,
             updates=req.updates,
             total_records=req.total_records,
