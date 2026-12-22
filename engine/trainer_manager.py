@@ -335,6 +335,8 @@ def create_trainer(
     signature_bytes: Optional[bytes] = None,
     signature_filename: Optional[str] = None,
     script_url: str = "",
+    offset_x_mm: float = 0.0,
+    offset_y_mm: float = 0.0,
 ) -> Dict[str, Any]:
     # FIX 1: Emergency read-only check
     if github_sync.is_configured() and not github_sync.is_hydration_healthy():
@@ -368,6 +370,8 @@ def create_trainer(
             "name_col": name_col.strip() or "الاسم",
             "time_col": time_col.strip() or "Timestamp",
             "scale": float(scale),
+            "offset_x_mm": float(offset_x_mm),
+            "offset_y_mm": float(offset_y_mm),
             "signature_filename": sig_info["filename"] if sig_info else None,
             "signature_type": sig_info["signature_type"] if sig_info else None,
             "is_vector": sig_info.get("is_vector", False) if sig_info else False,
@@ -394,6 +398,8 @@ def update_trainer(
     signature_bytes: Optional[bytes] = None,
     signature_filename: Optional[str] = None,
     script_url: Optional[str] = None,
+    offset_x_mm: Optional[float] = None,
+    offset_y_mm: Optional[float] = None,
 ) -> Optional[Dict[str, Any]]:
     # FIX 1: Emergency read-only check
     if github_sync.is_configured() and not github_sync.is_hydration_healthy():
@@ -428,6 +434,10 @@ def update_trainer(
             trainer["time_col"] = time_col.strip() or "Timestamp"
         if scale is not None:
             trainer["scale"] = float(scale)
+        if offset_x_mm is not None:
+            trainer["offset_x_mm"] = float(offset_x_mm)
+        if offset_y_mm is not None:
+            trainer["offset_y_mm"] = float(offset_y_mm)
 
         if signature_bytes and len(signature_bytes) > 0:
             # Remove old signature and thumbnail files

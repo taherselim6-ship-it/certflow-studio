@@ -186,18 +186,30 @@ def create_default_certificate_base(
     return doc
 
 
+def _parse_optional_float(val: Any) -> Optional[float]:
+    if val is None or val == "":
+        return None
+    try:
+        return float(val)
+    except (TypeError, ValueError):
+        return None
+
+
 def place_trainer_signature(
     page: pymupdf.Page,
     frame_rect: pymupdf.Rect,
     trainer: Dict[str, Any],
     baseline_offset_mm: float = 0.0,
     frame_scale_pct: float = 100.0,
+    record_scale_pct: Optional[float] = None,
+    record_offset_x_mm: Optional[float] = None,
+    record_offset_y_mm: Optional[float] = None,
 ) -> bool:
     """
     Places vector or raster signature inside frame_rect with BOTTOM-CENTER line anchoring.
     - If Vector PDF: embeds pure vector page via show_pdf_page()
     - If Raster PNG: inserts image via insert_image()
-    Multiplies trainer base scale by signature frame's own scale.
+    Supports trainer-level default scale & X/Y offsets and per-record/group overrides.
     """
     sig_filename = trainer.get("signature_filename")
     if not sig_filename:
@@ -207,9 +219,12 @@ def place_trainer_signature(
     if not sig_path or not sig_path.exists():
         return False
 
-    scale_pct = float(trainer.get("scale", 100.0))
+    scale_pct = float(record_scale_pct) if record_scale_pct is not None else float(trainer.get("scale", 100.0))
     scale_factor = (scale_pct / 100.0) * (frame_scale_pct / 100.0)
-    baseline_offset_pt = mm_to_pt(baseline_offset_mm)
+    eff_offset_x_mm = float(record_offset_x_mm) if record_offset_x_mm is not None else float(trainer.get("offset_x_mm", 0.0))
+    eff_offset_y_mm = float(record_offset_y_mm) if record_offset_y_mm is not None else float(trainer.get("offset_y_mm", 0.0))
+    offset_x_pt = mm_to_pt(eff_offset_x_mm)
+    baseline_offset_pt = mm_to_pt(float(baseline_offset_mm) + eff_offset_y_mm)
 
     is_pdf = trainer.get("is_vector", False) or sig_path.suffix.lower() == ".pdf"
 
@@ -217,9 +232,9 @@ def place_trainer_signature(
         try:
             doc_sig = pymupdf.open(str(sig_path))
             sig_page = doc_sig[0]
-            cropbox = sig_page.cropbox
-            src_w = cropbox.width
-            src_h = cropbox.height
+            src_rect = sig_page.rect
+            src_w = src_rect.width
+            src_h = src_rect.height
             if src_w <= 0 or src_h <= 0:
                 doc_sig.close()
                 return False
@@ -237,15 +252,15 @@ def place_trainer_signature(
             placed_w = base_w * scale_factor
             placed_h = base_h * scale_factor
 
-            # Bottom-Center Anchor
-            placed_x = frame_rect.x0 + (frame_rect.width - placed_w) / 2.0
+            # Bottom-Center Anchor with optional X/Y mm offsets
+            placed_x = frame_rect.x0 + (frame_rect.width - placed_w) / 2.0 + offset_x_pt
             placed_y = (frame_rect.y1 - placed_h) + baseline_offset_pt
             placed_rect = pymupdf.Rect(
                 placed_x, placed_y, placed_x + placed_w, placed_y + placed_h
             )
 
             page.show_pdf_page(
-                placed_rect, doc_sig, 0, clip=cropbox, keep_proportion=True
+                placed_rect, doc_sig, 0, clip=src_rect, keep_proportion=True
             )
             doc_sig.close()
             return True
@@ -275,8 +290,8 @@ def place_trainer_signature(
             placed_w = base_w * scale_factor
             placed_h = base_h * scale_factor
 
-            # Bottom-Center Anchor
-            placed_x = frame_rect.x0 + (frame_rect.width - placed_w) / 2.0
+            # Bottom-Center Anchor with optional X/Y mm offsets
+            placed_x = frame_rect.x0 + (frame_rect.width - placed_w) / 2.0 + offset_x_pt
             placed_y = (frame_rect.y1 - placed_h) + baseline_offset_pt
             placed_rect = pymupdf.Rect(
                 placed_x, placed_y, placed_x + placed_w, placed_y + placed_h
@@ -438,22 +453,37 @@ def build_certificate_pdf(
         h_mm = float(s_frame.get("height_mm", 30.0))
         frame_rect = designer_mm_to_pdf_rect(x_mm, y_mm, w_mm, h_mm, trimbox)
 
-        trainer_id = record_data.get(
-            "trainer_id", s_frame.get("trainer_id", "")
-        )
+        trainer_id = record_data.get("trainer_id") or s_frame.get("trainer_id", "")
         trainer = trainer_manager.get_trainer(trainer_id) if trainer_id else None
 
         if not trainer:
-            # Fallback to first available trainer
+            # Try resolving by per-row trainer name (e.g. from @seg column)
+            row_trainer_name = str(record_data.get("trainer_name") or record_data.get("Trainer_Name") or "").strip()
             all_trainers = trainer_manager.list_trainers()
-            if all_trainers:
+            if row_trainer_name and all_trainers:
+                from engine import data_loader
+                for cand_tr in all_trainers:
+                    if data_loader.trainer_names_match(row_trainer_name, cand_tr.get("name", "")):
+                        trainer = cand_tr
+                        break
+            if not trainer and all_trainers:
                 trainer = all_trainers[0]
 
         if trainer:
             b_off = float(s_frame.get("baseline_offset_mm", 0.0))
             f_scale = float(s_frame.get("scale", 100.0))
+            rec_scale = _parse_optional_float(record_data.get("sig_scale_pct"))
+            rec_off_x = _parse_optional_float(record_data.get("sig_offset_x_mm"))
+            rec_off_y = _parse_optional_float(record_data.get("sig_offset_y_mm"))
             place_trainer_signature(
-                page, frame_rect, trainer, baseline_offset_mm=b_off, frame_scale_pct=f_scale
+                page,
+                frame_rect,
+                trainer,
+                baseline_offset_mm=b_off,
+                frame_scale_pct=f_scale,
+                record_scale_pct=rec_scale,
+                record_offset_x_mm=rec_off_x,
+                record_offset_y_mm=rec_off_y,
             )
 
         if show_trim_guide:

@@ -297,6 +297,8 @@ async def create_trainer(
     name_col: str = Form("الاسم"),
     time_col: str = Form("Timestamp"),
     scale: float = Form(100.0),
+    offset_x_mm: float = Form(0.0),
+    offset_y_mm: float = Form(0.0),
     signature_file: Optional[UploadFile] = File(None),
     script_url: str = Form("")
 ):
@@ -319,7 +321,9 @@ async def create_trainer(
             scale=scale,
             signature_bytes=sig_bytes,
             signature_filename=sig_filename,
-            script_url=script_url
+            script_url=script_url,
+            offset_x_mm=offset_x_mm,
+            offset_y_mm=offset_y_mm,
         )
         return {
             "message": "تم إنشاء ملف المدرب ومعالجة التوقيع بنجاح",
@@ -337,6 +341,8 @@ async def update_trainer(
     name_col: Optional[str] = Form(None),
     time_col: Optional[str] = Form(None),
     scale: Optional[float] = Form(None),
+    offset_x_mm: Optional[float] = Form(None),
+    offset_y_mm: Optional[float] = Form(None),
     signature_file: Optional[UploadFile] = File(None),
     script_url: Optional[str] = Form(None)
 ):
@@ -357,7 +363,9 @@ async def update_trainer(
             scale=scale,
             signature_bytes=sig_bytes,
             signature_filename=sig_filename,
-            script_url=script_url
+            script_url=script_url,
+            offset_x_mm=offset_x_mm,
+            offset_y_mm=offset_y_mm,
         )
 
         if not record:
@@ -567,8 +575,8 @@ async def preview_certificate_post(req: PreviewRequest):
                 "id": "sig", "x_mm": 195.0, "y_mm": 140.0, "width_mm": 70.0, "height_mm": 30.0
             }
         }
-        data = req.record_data or {}
-        if req.trainer_id:
+        data = dict(req.record_data or {})
+        if req.trainer_id and not data.get("trainer_id"):
             data["trainer_id"] = req.trainer_id
 
         png_bytes, metrics = await asyncio.to_thread(

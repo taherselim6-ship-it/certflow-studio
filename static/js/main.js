@@ -96,9 +96,24 @@ const translations = {
     op_edit_name_label: "اسم المتدرب في الشهادة:",
     tip_drop_last_word: "حذف آخر كلمة من الاسم لتقليل العرض",
     btn_drop_last_word: "حذف الاسم الأخير",
-    tip_reset_record: "استرجاع الاسم الأصلي من الملف",
+    tip_reset_record: "استرجاع البيانات الأصلية من الملف",
     btn_reset_original: "الأصلي",
     op_edit_date_label: "تاريخ الشهادة لهذا المتدرب (اختياري):",
+    op_map_trainer_label: "عمود التوقيع / المدرب (@seg) - اختياري:",
+    op_edit_trainer_label: "توقيع المدرب لهذا المتدرب:",
+    op_edit_sig_scale_label: "حجم التوقيع %",
+    op_edit_sig_x_label: "إزاحة X (مم)",
+    op_edit_sig_y_label: "إزاحة Y (مم)",
+    btn_apply_sig_same_trainer: "تطبيق الحجم والمكان على كل صفوف هذا المدرب",
+    op_group_card_title: "تخصيص مجموعة صفوف (توقيع / تاريخ / حجم)",
+    op_group_range_label: "نطاق الصفوف (مثال: 1-15 أو 16-30 أو ALL):",
+    op_group_trainer_label: "توقيع المدرب للمجموعة (اختياري):",
+    op_group_date_label: "تاريخ التدريب للمجموعة (اختياري):",
+    btn_apply_group: "تطبيق على المجموعة",
+    label_trainer_offset_x: "إزاحة التوقيع أفقياً X (مم)",
+    hint_trainer_offset_x: "موجب لليمين / سالب لليسار",
+    label_trainer_offset_y: "إزاحة التوقيع رأسياً Y (مم)",
+    hint_trainer_offset_y: "موجب لأسفل / سالب لأعلى",
     op_jump_placeholder: "الانتقال إلى متدرب...",
     tip_tpl_name: "اسم القالب المعتمد للشهادة",
     tip_trainer_name: "المدرب المسؤول المعتمد",
@@ -494,9 +509,24 @@ const translations = {
     op_edit_name_label: "Trainee Name on Certificate:",
     tip_drop_last_word: "Remove the last word from the name to fit the frame",
     btn_drop_last_word: "Drop Last Word",
-    tip_reset_record: "Restore original name from source file",
+    tip_reset_record: "Restore original values from source file",
     btn_reset_original: "Reset",
     op_edit_date_label: "Training Date for This Record (Optional):",
+    op_map_trainer_label: "Trainer / Signature Column (@seg) - Optional:",
+    op_edit_trainer_label: "Trainer Signature for This Record:",
+    op_edit_sig_scale_label: "Sig Scale %",
+    op_edit_sig_x_label: "Offset X (mm)",
+    op_edit_sig_y_label: "Offset Y (mm)",
+    btn_apply_sig_same_trainer: "Apply Size & Position to All Rows of This Trainer",
+    op_group_card_title: "Group / Range Override (Signature / Date / Size)",
+    op_group_range_label: "Row Range (e.g. 1-15, 16-30, or ALL):",
+    op_group_trainer_label: "Group Trainer Signature (Optional):",
+    op_group_date_label: "Group Training Date (Optional):",
+    btn_apply_group: "Apply to Group",
+    label_trainer_offset_x: "Default Signature Offset X (mm)",
+    hint_trainer_offset_x: "Positive = Right / Negative = Left",
+    label_trainer_offset_y: "Default Signature Offset Y (mm)",
+    hint_trainer_offset_y: "Positive = Down / Negative = Up",
     op_jump_placeholder: "Jump to Trainee...",
     tip_tpl_name: "Active Program Certificate Name",
     tip_trainer_name: "Assigned Trainer",
@@ -1708,6 +1738,8 @@ function switchDataTab(tab) {
 function populateOperatorTrainers(trainers) {
   const sheetSelect = document.getElementById("op-sheet-trainer-select");
   const excelSelect = document.getElementById("op-excel-trainer-select");
+  const editSelect = document.getElementById("op-edit-trainer-select");
+  const groupSelect = document.getElementById("op-group-trainer-select");
 
   [sheetSelect, excelSelect].forEach((sel) => {
     if (!sel) return;
@@ -1734,6 +1766,29 @@ function populateOperatorTrainers(trainers) {
     }
   });
 
+  // Populate per-record & group trainer selects with optional fallback/no-change header
+  [editSelect, groupSelect].forEach((sel, idx) => {
+    if (!sel) return;
+    const prevVal = sel.value;
+    sel.innerHTML = "";
+    const defaultOpt = document.createElement("option");
+    defaultOpt.value = "";
+    defaultOpt.textContent = idx === 0
+      ? (currentLang === "ar" ? "— افتراضي للدفعة —" : "— Batch Default —")
+      : (currentLang === "ar" ? "— بدون تغيير —" : "— Keep Current —");
+    sel.appendChild(defaultOpt);
+    trainers.forEach((tr) => {
+      const opt = document.createElement("option");
+      opt.value = tr.id;
+      const vectorLabel = tr.is_vector ? (currentLang === "ar" ? " (فيكتور)" : " (Vector)") : "";
+      opt.textContent = `${tr.name}${vectorLabel}`;
+      sel.appendChild(opt);
+    });
+    if (prevVal && trainers.some((t) => t.id === prevVal)) {
+      sel.value = prevVal;
+    }
+  });
+
   if (trainers.length > 0 && !operatorActiveTrainerId) {
     operatorActiveTrainerId = trainers[0].id;
   }
@@ -1742,6 +1797,7 @@ function populateOperatorTrainers(trainers) {
     handleSheetTrainerSelect(sheetSelect.value, false);
   }
   updateTrainerBottomInfo();
+  syncActiveRecordEditor();
 }
 
 function deduplicateHeader(colName) {
@@ -2018,11 +2074,21 @@ async function handleExcelFileUpload(files) {
       if (sheetBox) sheetBox.classList.add("hidden");
     }
 
-    populateColumnMappings(data.detected_columns, data.best_name_col, data.best_date_col);
+    populateColumnMappings(data.detected_columns, data.best_name_col, data.best_date_col, data.best_trainer_col);
 
-    operatorRecords = data.records || [];
+    operatorRecords = (data.records || []).map((rec) => {
+      const rTrName = rec.trainer_name || rec.Trainer_Name || "";
+      const matchedTr = rTrName ? resolveTrainerByName(rTrName) : null;
+      return {
+        ...rec,
+        trainer_name: rTrName,
+        Trainer_Name: rTrName,
+        trainer_id: matchedTr ? matchedTr.id : (rec.trainer_id || ""),
+      };
+    });
     currentRecordIndex = 0;
     operatorOverflowFilterActive = false;
+    updateExcelTrainersBadge();
     updateRecordControls();
     refreshOperatorCanvas();
     scheduleBatchOverflowCheck(true);
@@ -2033,9 +2099,10 @@ async function handleExcelFileUpload(files) {
   }
 }
 
-function populateColumnMappings(columns, bestName, bestDate) {
+function populateColumnMappings(columns, bestName, bestDate, bestTrainer = "") {
   const nameSel = document.getElementById("op-map-name-select");
   const dateSel = document.getElementById("op-map-date-select");
+  const trainerSel = document.getElementById("op-map-trainer-select");
 
   [nameSel, dateSel].forEach((sel) => {
     if (!sel) return;
@@ -2048,12 +2115,100 @@ function populateColumnMappings(columns, bestName, bestDate) {
     });
   });
 
+  if (trainerSel) {
+    trainerSel.innerHTML = "";
+    const noneOpt = document.createElement("option");
+    noneOpt.value = "";
+    noneOpt.textContent = currentLang === "ar" ? "— افتراضي للدفعة —" : "— Batch Default —";
+    trainerSel.appendChild(noneOpt);
+    (columns || []).forEach((col) => {
+      const opt = document.createElement("option");
+      opt.value = col;
+      opt.textContent = deduplicateHeader(col);
+      trainerSel.appendChild(opt);
+    });
+  }
+
   if (nameSel && bestName && columns.includes(bestName)) {
     nameSel.value = bestName;
   }
   if (dateSel && bestDate && columns.includes(bestDate)) {
     dateSel.value = bestDate;
   }
+  if (trainerSel) {
+    if (bestTrainer && columns.includes(bestTrainer)) {
+      trainerSel.value = bestTrainer;
+    } else {
+      trainerSel.value = "";
+    }
+  }
+}
+
+function resolveTrainerByName(rawName) {
+  if (!rawName || !activeTrainers || activeTrainers.length === 0) return null;
+  return activeTrainers.find((tr) => trainerNamesMatch(rawName, tr.name)) || null;
+}
+
+function resolveRecordTrainer(rec) {
+  if (rec && rec.trainer_id) {
+    const byId = activeTrainers.find((t) => t.id === rec.trainer_id);
+    if (byId) return byId;
+  }
+  if (rec && (rec.trainer_name || rec.Trainer_Name)) {
+    const byName = resolveTrainerByName(rec.trainer_name || rec.Trainer_Name);
+    if (byName) return byName;
+  }
+  if (operatorActiveTrainerId) {
+    return activeTrainers.find((t) => t.id === operatorActiveTrainerId) || null;
+  }
+  return null;
+}
+
+function updateExcelTrainersBadge() {
+  const badge = document.getElementById("op-excel-trainers-badge");
+  if (!badge) return;
+  if (!operatorRecords || operatorRecords.length === 0) {
+    badge.classList.add("hidden");
+    return;
+  }
+
+  const matchedNames = new Set();
+  const unmatchedNames = new Set();
+
+  operatorRecords.forEach((rec) => {
+    if (rec.trainer_id) {
+      const tr = activeTrainers.find((t) => t.id === rec.trainer_id);
+      if (tr) matchedNames.add(tr.name);
+    } else if (rec.trainer_name || rec.Trainer_Name) {
+      const raw = String(rec.trainer_name || rec.Trainer_Name).trim();
+      if (raw) unmatchedNames.add(raw);
+    }
+  });
+
+  if (matchedNames.size === 0 && unmatchedNames.size === 0) {
+    badge.classList.add("hidden");
+    return;
+  }
+
+  const parts = [];
+  if (matchedNames.size > 0) {
+    const listStr = Array.from(matchedNames).join(currentLang === "ar" ? "، " : ", ");
+    parts.push(currentLang === "ar"
+      ? `✓ تم ربط ${matchedNames.size} توقيع تلقائياً: ${listStr}`
+      : `✓ Auto-linked ${matchedNames.size} signature(s): ${listStr}`);
+  }
+  if (unmatchedNames.size > 0) {
+    const unList = Array.from(unmatchedNames).join(currentLang === "ar" ? "، " : ", ");
+    parts.push(currentLang === "ar"
+      ? `⚠ غير مسجل في المدربين (سيستخدم الافتراضي): ${unList}`
+      : `⚠ Unmatched trainer(s) (using default): ${unList}`);
+  }
+
+  badge.classList.remove("hidden");
+  badge.className = unmatchedNames.size > 0
+    ? "text-[10px] px-2.5 py-1.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-900 font-bold leading-relaxed"
+    : "text-[10px] px-2.5 py-1.5 rounded-lg bg-sky-50 border border-sky-200 text-sky-800 font-bold leading-relaxed";
+  badge.textContent = parts.join(" • ");
 }
 
 async function handleExcelSheetChange(sheetName) {
@@ -2073,10 +2228,20 @@ async function handleExcelSheetChange(sheetName) {
     if (!res.ok) throw new Error(data.detail || "فشل قراءة ورقة العمل");
 
     currentParsedExcel = data;
-    populateColumnMappings(data.detected_columns, data.best_name_col, data.best_date_col);
-    operatorRecords = data.records || [];
+    populateColumnMappings(data.detected_columns, data.best_name_col, data.best_date_col, data.best_trainer_col);
+    operatorRecords = (data.records || []).map((rec) => {
+      const rTrName = rec.trainer_name || rec.Trainer_Name || "";
+      const matchedTr = rTrName ? resolveTrainerByName(rTrName) : null;
+      return {
+        ...rec,
+        trainer_name: rTrName,
+        Trainer_Name: rTrName,
+        trainer_id: matchedTr ? matchedTr.id : (rec.trainer_id || ""),
+      };
+    });
     currentRecordIndex = 0;
     operatorOverflowFilterActive = false;
+    updateExcelTrainersBadge();
     updateRecordControls();
     refreshOperatorCanvas();
     scheduleBatchOverflowCheck(true);
@@ -2155,6 +2320,7 @@ function applyColumnMapping() {
   if (!currentParsedExcel || !currentParsedExcel.raw_rows) return;
   const nameCol = document.getElementById("op-map-name-select").value;
   const dateCol = document.getElementById("op-map-date-select").value;
+  const trainerCol = document.getElementById("op-map-trainer-select")?.value || "";
 
   operatorRecords = currentParsedExcel.raw_rows.map((row, idx) => {
     const rawName = String(row[nameCol] || "").trim();
@@ -2183,6 +2349,8 @@ function applyColumnMapping() {
     }
 
     const customText = String(row["Custom_Text"] || row["custom_text"] || "").trim();
+    const rowTrainerName = (trainerCol && row[trainerCol] !== undefined) ? String(row[trainerCol]).trim() : "";
+    const matchedTr = rowTrainerName ? resolveTrainerByName(rowTrainerName) : null;
 
     return {
       index: idx + 1,
@@ -2192,6 +2360,9 @@ function applyColumnMapping() {
       training_date: parsedDate,
       Custom_Text: customText,
       custom_text: customText,
+      Trainer_Name: rowTrainerName,
+      trainer_name: rowTrainerName,
+      trainer_id: matchedTr ? matchedTr.id : "",
       iso_date: parsedDate,
       date_only: parsedDate,
       raw_date: rawDate,
@@ -2201,6 +2372,7 @@ function applyColumnMapping() {
 
   currentRecordIndex = 0;
   operatorOverflowFilterActive = false;
+  updateExcelTrainersBadge();
   updateRecordControls();
   refreshOperatorCanvas();
   scheduleBatchOverflowCheck(true);
@@ -2495,8 +2667,13 @@ function jumpToRecord(idx) {
 
 function syncActiveRecordEditor() {
   const card = document.getElementById("op-record-editor-card");
+  const groupCard = document.getElementById("op-group-override-card");
   const nameInput = document.getElementById("op-edit-trainee-name");
   const dateInput = document.getElementById("op-edit-trainee-date");
+  const trainerSel = document.getElementById("op-edit-trainer-select");
+  const scaleInput = document.getElementById("op-edit-sig-scale");
+  const offXInput = document.getElementById("op-edit-sig-offset-x");
+  const offYInput = document.getElementById("op-edit-sig-offset-y");
   const statusPill = document.getElementById("op-edit-status-pill");
   const dropBtn = document.getElementById("op-btn-drop-last-word");
   const resetBtn = document.getElementById("op-btn-reset-record");
@@ -2505,15 +2682,27 @@ function syncActiveRecordEditor() {
   const rec = operatorRecords.length > 0 ? operatorRecords[currentRecordIndex] : null;
   if (!rec) {
     card.classList.add("hidden");
+    if (groupCard) groupCard.classList.add("hidden");
     return;
   }
   card.classList.remove("hidden");
+  if (groupCard) groupCard.classList.remove("hidden");
 
   const activeName = rec.Trainee_Name || rec.trainee_name || "";
   const activeDate = rec.Training_Date || rec.training_date || "";
+  const effTr = resolveRecordTrainer(rec);
+  const hasSigOverride = (
+    rec.sig_scale_pct !== undefined && rec.sig_scale_pct !== null && rec.sig_scale_pct !== ""
+  ) || (
+    rec.sig_offset_x_mm !== undefined && rec.sig_offset_x_mm !== null && rec.sig_offset_x_mm !== ""
+  ) || (
+    rec.sig_offset_y_mm !== undefined && rec.sig_offset_y_mm !== null && rec.sig_offset_y_mm !== ""
+  );
   const isModified = Boolean(
     (rec._original_name !== undefined && rec._original_name !== activeName) ||
-    (rec._original_date !== undefined && rec._original_date !== activeDate)
+    (rec._original_date !== undefined && rec._original_date !== activeDate) ||
+    (rec._original_trainer_id !== undefined && rec._original_trainer_id !== (rec.trainer_id || "")) ||
+    hasSigOverride
   );
   const recStatus = operatorRecordStatusMap[String(currentRecordIndex)];
   const isOverflow = Boolean(recStatus && recStatus.is_overflow);
@@ -2523,6 +2712,27 @@ function syncActiveRecordEditor() {
   }
   if (dateInput && document.activeElement !== dateInput) {
     dateInput.value = activeDate;
+  }
+  if (trainerSel && document.activeElement !== trainerSel) {
+    trainerSel.value = rec.trainer_id || "";
+  }
+  if (scaleInput && document.activeElement !== scaleInput) {
+    const sVal = (rec.sig_scale_pct !== undefined && rec.sig_scale_pct !== null && rec.sig_scale_pct !== "")
+      ? rec.sig_scale_pct
+      : (effTr?.scale ?? 100);
+    scaleInput.value = sVal;
+  }
+  if (offXInput && document.activeElement !== offXInput) {
+    const xVal = (rec.sig_offset_x_mm !== undefined && rec.sig_offset_x_mm !== null && rec.sig_offset_x_mm !== "")
+      ? rec.sig_offset_x_mm
+      : (effTr?.offset_x_mm ?? 0);
+    offXInput.value = xVal;
+  }
+  if (offYInput && document.activeElement !== offYInput) {
+    const yVal = (rec.sig_offset_y_mm !== undefined && rec.sig_offset_y_mm !== null && rec.sig_offset_y_mm !== "")
+      ? rec.sig_offset_y_mm
+      : (effTr?.offset_y_mm ?? 0);
+    offYInput.value = yVal;
   }
 
   if (dropBtn) {
@@ -2593,6 +2803,169 @@ function handleActiveDateInput(val) {
   refreshOperatorCanvas();
 }
 
+function handleActiveTrainerChange(trainerId) {
+  const rec = operatorRecords[currentRecordIndex];
+  if (!rec) return;
+  if (rec._original_trainer_id === undefined) {
+    rec._original_trainer_id = rec.trainer_id || "";
+  }
+  rec.trainer_id = trainerId || "";
+  delete rec.sig_scale_pct;
+  delete rec.sig_offset_x_mm;
+  delete rec.sig_offset_y_mm;
+  updateExcelTrainersBadge();
+  updateRecordControls();
+  refreshOperatorCanvas(true);
+}
+
+function handleActiveSigTransformInput() {
+  const rec = operatorRecords[currentRecordIndex];
+  if (!rec) return;
+  const scaleEl = document.getElementById("op-edit-sig-scale");
+  const offXEl = document.getElementById("op-edit-sig-offset-x");
+  const offYEl = document.getElementById("op-edit-sig-offset-y");
+
+  const sVal = scaleEl ? parseFloat(scaleEl.value) : NaN;
+  const xVal = offXEl ? parseFloat(offXEl.value) : NaN;
+  const yVal = offYEl ? parseFloat(offYEl.value) : NaN;
+
+  if (!Number.isNaN(sVal)) rec.sig_scale_pct = sVal;
+  else delete rec.sig_scale_pct;
+
+  if (!Number.isNaN(xVal)) rec.sig_offset_x_mm = xVal;
+  else delete rec.sig_offset_x_mm;
+
+  if (!Number.isNaN(yVal)) rec.sig_offset_y_mm = yVal;
+  else delete rec.sig_offset_y_mm;
+
+  syncActiveRecordEditor();
+  refreshOperatorCanvas();
+}
+
+function applyActiveSigStyleToSameTrainer() {
+  const rec = operatorRecords[currentRecordIndex];
+  if (!rec) return;
+  const effTr = resolveRecordTrainer(rec);
+  const targetTrainerId = effTr ? effTr.id : "";
+  const scaleVal = parseFloat(document.getElementById("op-edit-sig-scale")?.value);
+  const offXVal = parseFloat(document.getElementById("op-edit-sig-offset-x")?.value);
+  const offYVal = parseFloat(document.getElementById("op-edit-sig-offset-y")?.value);
+
+  let updatedCount = 0;
+  operatorRecords.forEach((r) => {
+    const rTr = resolveRecordTrainer(r);
+    const rTrId = rTr ? rTr.id : "";
+    if (rTrId === targetTrainerId) {
+      if (!Number.isNaN(scaleVal)) r.sig_scale_pct = scaleVal;
+      if (!Number.isNaN(offXVal)) r.sig_offset_x_mm = offXVal;
+      if (!Number.isNaN(offYVal)) r.sig_offset_y_mm = offYVal;
+      updatedCount++;
+    }
+  });
+
+  const trLabel = effTr ? effTr.name : (currentLang === "ar" ? "التوقيع الافتراضي" : "Default Signature");
+  showToast(
+    currentLang === "ar"
+      ? `تم تطبيق الحجم والمكان على ${updatedCount} شهادة للمدرب (${trLabel})`
+      : `Applied size & position to ${updatedCount} certificate(s) for ${trLabel}`,
+    "success"
+  );
+  syncActiveRecordEditor();
+  refreshOperatorCanvas(true);
+}
+
+function toggleGroupOverridePanel() {
+  const body = document.getElementById("op-group-override-body");
+  const chev = document.getElementById("op-group-chevron");
+  if (!body) return;
+  const isHidden = body.classList.toggle("hidden");
+  if (chev) chev.classList.toggle("rotate-180", !isHidden);
+}
+
+function parseRangeIndicesJS(rangeStr, total) {
+  const s = String(rangeStr || "").trim().toUpperCase();
+  if (!s || s === "ALL" || s === "الكل") {
+    return Array.from({ length: total }, (_, i) => i);
+  }
+  const indices = new Set();
+  s.split(/[,،]+/).forEach((part) => {
+    const p = part.trim();
+    if (!p) return;
+    if (p.includes("-")) {
+      const [startRaw, endRaw] = p.split("-", 2).map((x) => x.trim());
+      const start = startRaw ? Math.max(1, parseInt(startRaw, 10)) : 1;
+      const end = endRaw ? Math.min(total, parseInt(endRaw, 10)) : total;
+      if (!Number.isNaN(start) && !Number.isNaN(end) && start <= end) {
+        for (let i = start; i <= end; i++) indices.add(i - 1);
+      }
+    } else {
+      const num = parseInt(p, 10);
+      if (!Number.isNaN(num) && num >= 1 && num <= total) {
+        indices.add(num - 1);
+      }
+    }
+  });
+  return Array.from(indices).sort((a, b) => a - b);
+}
+
+function applyGroupOverride() {
+  if (!operatorRecords || operatorRecords.length === 0) return;
+  const rangeStr = document.getElementById("op-group-range-input")?.value || "";
+  const trainerId = document.getElementById("op-group-trainer-select")?.value || "";
+  const dateVal = (document.getElementById("op-group-date-input")?.value || "").trim();
+  const scaleRaw = (document.getElementById("op-group-sig-scale")?.value || "").trim();
+  const offXRaw = (document.getElementById("op-group-sig-offset-x")?.value || "").trim();
+  const offYRaw = (document.getElementById("op-group-sig-offset-y")?.value || "").trim();
+
+  const targetIndices = parseRangeIndicesJS(rangeStr, operatorRecords.length);
+  if (targetIndices.length === 0) {
+    showToast(
+      currentLang === "ar" ? "يرجى إدخال نطاق صفوف صحيح (مثل 1-15 أو ALL)" : "Please enter a valid row range (e.g. 1-15 or ALL)",
+      "warning"
+    );
+    return;
+  }
+
+  const scaleNum = scaleRaw !== "" ? parseFloat(scaleRaw) : NaN;
+  const offXNum = offXRaw !== "" ? parseFloat(offXRaw) : NaN;
+  const offYNum = offYRaw !== "" ? parseFloat(offYRaw) : NaN;
+
+  if (!trainerId && !dateVal && Number.isNaN(scaleNum) && Number.isNaN(offXNum) && Number.isNaN(offYNum)) {
+    showToast(
+      currentLang === "ar" ? "اختر توقيع أو تاريخ أو حجم/مكان لتطبيقه على المجموعة" : "Choose a signature, date, or size/position to apply",
+      "warning"
+    );
+    return;
+  }
+
+  targetIndices.forEach((idx) => {
+    const r = operatorRecords[idx];
+    if (!r) return;
+    if (trainerId) {
+      if (r._original_trainer_id === undefined) r._original_trainer_id = r.trainer_id || "";
+      r.trainer_id = trainerId;
+    }
+    if (dateVal) {
+      if (r._original_date === undefined) r._original_date = r.Training_Date || r.training_date || "";
+      r.Training_Date = dateVal;
+      r.training_date = dateVal;
+    }
+    if (!Number.isNaN(scaleNum)) r.sig_scale_pct = scaleNum;
+    if (!Number.isNaN(offXNum)) r.sig_offset_x_mm = offXNum;
+    if (!Number.isNaN(offYNum)) r.sig_offset_y_mm = offYNum;
+  });
+
+  updateExcelTrainersBadge();
+  updateRecordControls();
+  refreshOperatorCanvas(true);
+  showToast(
+    currentLang === "ar"
+      ? `تم تطبيق التخصيص على ${targetIndices.length} صف بنجاح`
+      : `Applied group override to ${targetIndices.length} row(s)`,
+    "success"
+  );
+}
+
 function resetActiveRecordEdits() {
   const rec = operatorRecords[currentRecordIndex];
   if (!rec) return;
@@ -2604,10 +2977,18 @@ function resetActiveRecordEdits() {
     rec.Training_Date = rec._original_date;
     rec.training_date = rec._original_date;
   }
+  if (rec._original_trainer_id !== undefined) {
+    rec.trainer_id = rec._original_trainer_id;
+  }
+  delete rec.sig_scale_pct;
+  delete rec.sig_offset_x_mm;
+  delete rec.sig_offset_y_mm;
+
   const nameInput = document.getElementById("op-edit-trainee-name");
   if (nameInput) nameInput.value = rec.Trainee_Name || "";
   const dateInput = document.getElementById("op-edit-trainee-date");
   if (dateInput) dateInput.value = rec.Training_Date || "";
+  updateExcelTrainersBadge();
   updateRecordControls();
   refreshOperatorCanvas(true);
   scheduleBatchOverflowCheck(true);
@@ -2694,7 +3075,7 @@ function updateRecordControls() {
     }
   }
 
-  const tr = activeTrainers.find((t) => t.id === operatorActiveTrainerId);
+  const tr = resolveRecordTrainer(activeRecord);
   const trainerName = tr ? tr.name : t("status_unspecified");
   if (topTrainer) topTrainer.textContent = trainerName;
   if (bottomTrainer) bottomTrainer.textContent = `${t("label_trainer_prefix")} ${trainerName}`;
@@ -2886,19 +3267,31 @@ async function exportBatchSubmit() {
   const loadingIndicator = document.getElementById("batch-export-loading");
   const isAr = currentLang === "ar";
 
-  // Pre-format records
+  // Pre-format records (per-record trainer_id & signature overrides take precedence over batch default)
   const formattedRecords = operatorRecords.map((rec) => {
     const rawDate = operatorFixedDate || rec.Training_Date || rec.training_date || "2026-10-29";
     const formattedDate = formatDisplayDate(rawDate, operatorDateFormat);
     const traineeName = rec.Trainee_Name || rec.trainee_name || "";
-    return {
+    const effTrainer = resolveRecordTrainer(rec);
+    const resolvedTrainerId = (effTrainer ? effTrainer.id : "") || rec.trainer_id || operatorActiveTrainerId || "";
+    const out = {
       ...rec,
       trainee_name: traineeName,
       Trainee_Name: traineeName,
       training_date: formattedDate,
       Training_Date: formattedDate,
-      trainer_id: operatorActiveTrainerId || rec.trainer_id || "",
+      trainer_id: resolvedTrainerId,
     };
+    if (rec.sig_scale_pct !== undefined && rec.sig_scale_pct !== null && rec.sig_scale_pct !== "") {
+      out.sig_scale_pct = rec.sig_scale_pct;
+    }
+    if (rec.sig_offset_x_mm !== undefined && rec.sig_offset_x_mm !== null && rec.sig_offset_x_mm !== "") {
+      out.sig_offset_x_mm = rec.sig_offset_x_mm;
+    }
+    if (rec.sig_offset_y_mm !== undefined && rec.sig_offset_y_mm !== null && rec.sig_offset_y_mm !== "") {
+      out.sig_offset_y_mm = rec.sig_offset_y_mm;
+    }
+    return out;
   });
 
   const trainer = activeTrainers.find((t) => t.id === operatorActiveTrainerId);
@@ -3354,19 +3747,33 @@ async function doRenderOperatorCanvas() {
 
   const traineeName = (record && (record.Trainee_Name || record.trainee_name)) || genericPlaceholderName;
   const customText = (record && (record.Custom_Text || record.custom_text)) || "";
+  const effTrainer = resolveRecordTrainer(record);
+  const resolvedTrainerId = (effTrainer ? effTrainer.id : "") || (record && record.trainer_id) || operatorActiveTrainerId || "";
+
+  const recordPayload = {
+    trainee_name: traineeName,
+    Trainee_Name: traineeName,
+    training_date: displayDate,
+    Training_Date: displayDate,
+    custom_text: customText,
+    Custom_Text: customText,
+    trainer_id: resolvedTrainerId,
+    trainer_name: (record && (record.trainer_name || record.Trainer_Name)) || "",
+  };
+  if (record && record.sig_scale_pct !== undefined && record.sig_scale_pct !== null && record.sig_scale_pct !== "") {
+    recordPayload.sig_scale_pct = record.sig_scale_pct;
+  }
+  if (record && record.sig_offset_x_mm !== undefined && record.sig_offset_x_mm !== null && record.sig_offset_x_mm !== "") {
+    recordPayload.sig_offset_x_mm = record.sig_offset_x_mm;
+  }
+  if (record && record.sig_offset_y_mm !== undefined && record.sig_offset_y_mm !== null && record.sig_offset_y_mm !== "") {
+    recordPayload.sig_offset_y_mm = record.sig_offset_y_mm;
+  }
 
   const payload = {
     template_config: operatorActiveTemplate,
-    record_data: {
-      trainee_name: traineeName,
-      Trainee_Name: traineeName,
-      training_date: displayDate,
-      Training_Date: displayDate,
-      custom_text: customText,
-      Custom_Text: customText,
-      trainer_id: operatorActiveTrainerId || "",
-    },
-    trainer_id: operatorActiveTrainerId || "",
+    record_data: recordPayload,
+    trainer_id: resolvedTrainerId,
     show_trim_guide: false,
     dpi: 150,
   };
@@ -5934,6 +6341,10 @@ function showTrainerForm(trainer = null) {
     
     const scale = trainer.scale || 100;
     updateScaleValue(scale);
+    const offXEl = document.getElementById("trainer-offset-x-input");
+    const offYEl = document.getElementById("trainer-offset-y-input");
+    if (offXEl) offXEl.value = trainer.offset_x_mm ?? 0;
+    if (offYEl) offYEl.value = trainer.offset_y_mm ?? 0;
 
     if (trainer.signature_url) {
       previewImg.src = trainer.thumbnail_url || trainer.signature_url;
@@ -5956,6 +6367,10 @@ function showTrainerForm(trainer = null) {
     document.getElementById("trainer-name-col-input").value = currentLang === "en" ? "Name" : "الاسم";
     document.getElementById("trainer-time-col-input").value = "Timestamp";
     updateScaleValue(100);
+    const offXEl = document.getElementById("trainer-offset-x-input");
+    const offYEl = document.getElementById("trainer-offset-y-input");
+    if (offXEl) offXEl.value = 0;
+    if (offYEl) offYEl.value = 0;
     previewImg.classList.add("hidden");
     placeholder.classList.remove("hidden");
   }
@@ -6240,6 +6655,8 @@ async function handleSaveTrainer(e) {
   const nameCol = document.getElementById("trainer-name-col-input").value.trim() || (currentLang === "en" ? "Name" : "الاسم");
   const timeCol = document.getElementById("trainer-time-col-input").value.trim() || "Timestamp";
   const scale = document.getElementById("trainer-scale-input").value || 100;
+  const offsetX = document.getElementById("trainer-offset-x-input")?.value ?? 0;
+  const offsetY = document.getElementById("trainer-offset-y-input")?.value ?? 0;
   const fileInput = document.getElementById("trainer-sig-file");
 
   if (!name) {
@@ -6254,6 +6671,8 @@ async function handleSaveTrainer(e) {
   formData.append("name_col", nameCol);
   formData.append("time_col", timeCol);
   formData.append("scale", scale);
+  formData.append("offset_x_mm", offsetX);
+  formData.append("offset_y_mm", offsetY);
 
   if (fileInput.files && fileInput.files.length > 0) {
     formData.append("signature_file", fileInput.files[0]);

@@ -31,8 +31,8 @@ CUSTOM_CANDIDATES = [
 ]
 
 TRAINER_CANDIDATES = [
-    "trainer_name", "trainer", "trainername", "instructor", "instructor_name",
-    "اسم المدرب", "المدرب", "اسم المحاضر", "المحاضر", "اسم المعلم"
+    "@seg", "@sig", "trainer_name", "trainer", "trainername", "instructor", "instructor_name",
+    "signature", "توقيع المدرب", "التوقيع", "اسم المدرب", "المدرب", "اسم المحاضر", "المحاضر", "اسم المعلم"
 ]
 
 CERT_CANDIDATES = [
@@ -730,6 +730,7 @@ async def fetch_google_sheet_records(
     result["detected_columns"] = columns
     result["best_name_col"] = effective_name_col
     result["best_date_col"] = effective_date_col
+    result["best_trainer_col"] = effective_trainer_col
     result["export_url"] = export_url
     return result
 
@@ -798,6 +799,7 @@ def parse_uploaded_file_records(
     result["detected_columns"] = columns
     result["best_name_col"] = effective_name_col
     result["best_date_col"] = effective_date_col
+    result["best_trainer_col"] = effective_trainer_col
     result["available_sheets"] = available_sheets
     result["active_sheet"] = target_sheet
     result["is_excel"] = is_excel
