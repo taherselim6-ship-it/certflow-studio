@@ -748,5 +748,136 @@
     "id": "tpl_f0d7e054",
     "created_at": "2026-12-22 13:32:52",
     "updated_at": "2026-12-22 13:34:02"
+  },
+  {
+    "name": "MENTORSHIP",
+    "company": "LTC",
+    "fields": [
+      {
+        "id": "trainee_name",
+        "label": "اسم المتدرب",
+        "default_text": "Trainee Name",
+        "x_mm": 28.5,
+        "y_mm": 116,
+        "width_mm": 159,
+        "height_mm": 34,
+        "font_family": "Myriad Pro Semibold",
+        "english_font": "Myriad Pro Regular",
+        "font_size": 32,
+        "color": {
+          "c": 0,
+          "m": 0,
+          "y": 0,
+          "k": 100
+        },
+        "horizontal_align": "center",
+        "vertical_align": "middle",
+        "max_shrink_percent": 25,
+        "baseline_offset_mm": 0
+      },
+      {
+        "id": "training_date",
+        "label": "تاريخ التدريب",
+        "default_text": "يناير ١٩، ٢٠٢٦",
+        "x_mm": 73.5,
+        "y_mm": 185.5,
+        "width_mm": 92,
+        "height_mm": 14,
+        "font_family": "Myriad Pro Regular",
+        "english_font": "Myriad Pro Semibold",
+        "font_size": 13,
+        "color": {
+          "c": 0,
+          "m": 0,
+          "y": 0,
+          "k": 100
+        },
+        "horizontal_align": "center",
+        "vertical_align": "middle",
+        "max_shrink_percent": 20,
+        "baseline_offset_mm": 0
+      }
+    ],
+    "signature_frames": [
+      {
+        "id": "trainer_signature",
+        "label": "توقيع المدرب",
+        "x_mm": 120.9,
+        "y_mm": 214.39999999999998,
+        "width_mm": 70,
+        "height_mm": 32,
+        "baseline_offset_mm": 0,
+        "scale": 100
+      }
+    ],
+    "base_pdf_filename": "base_a8d7d72718_MENTORSHIP.pdf",
+    "base_pdf_url": "/api/templates/base/base_a8d7d72718_MENTORSHIP.pdf",
+    "base_preview_url": "/api/templates/base-preview/base_a8d7d72718_MENTORSHIP_preview.png",
+    "boxes_metadata": {
+      "mediabox": {
+        "pt": [
+          0,
+          0,
+          612,
+          792
+        ],
+        "width_pt": 612,
+        "height_pt": 792,
+        "width_mm": 215.9,
+        "height_mm": 279.4
+      },
+      "bleedbox": {
+        "pt": [
+          0,
+          0,
+          612,
+          792
+        ],
+        "width_pt": 612,
+        "height_pt": 792,
+        "width_mm": 215.9,
+        "height_mm": 279.4
+      },
+      "trimbox": {
+        "pt": [
+          0,
+          0,
+          612,
+          792
+        ],
+        "width_pt": 612,
+        "height_pt": 792,
+        "width_mm": 215.9,
+        "height_mm": 279.4
+      },
+      "cropbox": {
+        "pt": [
+          0,
+          0,
+          612,
+          792
+        ],
+        "width_pt": 612,
+        "height_pt": 792,
+        "width_mm": 215.9,
+        "height_mm": 279.4
+      },
+      "bleed_offsets_mm": {
+        "top": 0,
+        "bottom": 0,
+        "left": 0,
+        "right": 0
+      },
+      "is_landscape": false
+    },
+    "page_setup": {
+      "width_mm": 215.9,
+      "height_mm": 279.4,
+      "bleed_mm": 0,
+      "is_landscape": false
+    },
+    "id": "tpl_83544445",
+    "created_at": "2026-12-27 21:24:48",
+    "updated_at": "2026-12-27 21:24:48"
   }
 ]
