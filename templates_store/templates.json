@@ -802,10 +802,10 @@
       {
         "id": "trainer_signature",
         "label": "توقيع المدرب",
-        "x_mm": 120.9,
-        "y_mm": 214.39999999999998,
-        "width_mm": 70,
-        "height_mm": 32,
+        "x_mm": 83,
+        "y_mm": 214,
+        "width_mm": 49,
+        "height_mm": 12,
         "baseline_offset_mm": 0,
         "scale": 100
       }
@@ -878,6 +878,6 @@
     },
     "id": "tpl_83544445",
     "created_at": "2026-12-27 21:24:48",
-    "updated_at": "2026-12-27 21:24:48"
+    "updated_at": "2026-12-27 21:28:07"
   }
 ]
