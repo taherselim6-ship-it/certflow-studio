@@ -49,5 +49,25 @@
     "signature_height": 41.0,
     "created_at": "2026-12-22 13:31:39",
     "updated_at": "2026-12-22 13:31:39"
+  },
+  {
+    "id": "tr_5c0167f1",
+    "name": "amal el-mazawi",
+    "sheet_url": "",
+    "script_url": "",
+    "name_col": "Name",
+    "time_col": "Timestamp",
+    "scale": 100.0,
+    "offset_x_mm": 0.0,
+    "offset_y_mm": 0.0,
+    "signature_filename": "tr_5c0167f1_4b9204f7f3.png",
+    "signature_type": "png",
+    "is_vector": false,
+    "signature_url": "/api/trainers/signature/tr_5c0167f1_4b9204f7f3.png",
+    "thumbnail_url": "/api/trainers/signature/tr_5c0167f1_4b9204f7f3.png",
+    "signature_width": 633,
+    "signature_height": 73,
+    "created_at": "2026-12-27 21:27:33",
+    "updated_at": "2026-12-27 21:27:33"
   }
 ]
