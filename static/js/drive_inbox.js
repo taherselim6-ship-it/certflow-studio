@@ -1,5 +1,5 @@
 /**
- * CertFlow Studio — Google Drive Multi-Folder Inbox & Multi-File Batch Queue
+ * CertFlow Studio — Google Drive Multi-Folder Inbox, Full Review Modal & Multi-File Batch Queue
  * Works alongside main.js without modifying existing Google Sheet / local Excel flows.
  */
 (function () {
@@ -12,6 +12,9 @@
     selectedFileIds: new Set(),
     fileTrainerOverrides: {}, // fileId -> "" (auto from sheet) or trainer_id
     activePreviewFileId: null,
+    modalInspectedFileId: null,
+    modalRowSearch: "",
+    isModalOpen: false,
     isLoadingList: false,
     isExportingQueue: false,
     hasLoadedOnce: false,
@@ -43,12 +46,35 @@
   }
 
   function getConfiguredInboxFolders() {
-    const cfg = (typeof currentGlobalSettings === "object" && currentGlobalSettings) ? currentGlobalSettings : {};
+    const cfg = typeof currentGlobalSettings === "object" && currentGlobalSettings ? currentGlobalSettings : {};
     return Array.isArray(cfg.drive_inbox_folders) ? cfg.drive_inbox_folders : [];
   }
 
   function getTrainersList() {
     return Array.isArray(activeTrainers) ? activeTrainers : [];
+  }
+
+  function matchTrainerLocally(rawName) {
+    if (!rawName) return null;
+    if (typeof resolveTrainerByName === "function") {
+      return resolveTrainerByName(rawName);
+    }
+    const target = String(rawName).trim().toLowerCase();
+    return getTrainersList().find((t) => String(t.name || "").trim().toLowerCase() === target) || null;
+  }
+
+  function recomputeSummaryTrainers(parsedData) {
+    if (!parsedData || parsedData === "LOADING" || !parsedData.sheet_summary) return;
+    const summary = parsedData.sheet_summary;
+    const list = Array.isArray(summary.trainers_in_sheet) ? summary.trainers_in_sheet : [];
+    summary.trainers_in_sheet = list.map((item) => {
+      const matched = matchTrainerLocally(item.name);
+      return {
+        ...item,
+        is_matched: Boolean(matched),
+        matched_trainer_id: matched ? matched.id : "",
+      };
+    });
   }
 
   // ==========================================================
@@ -139,8 +165,23 @@
 
   function onSettingsUpdated() {
     populateFolderDropdown();
-    if (typeof activeDataTab !== "undefined" && activeDataTab === "drive") {
+    if ((typeof activeDataTab !== "undefined" && activeDataTab === "drive") || state.isModalOpen) {
       refreshInboxFiles();
+    }
+  }
+
+  function onTrainersUpdated() {
+    populateGlobalTrainerSelect();
+    Object.keys(state.parsedCache).forEach((fid) => {
+      recomputeSummaryTrainers(state.parsedCache[fid]);
+    });
+    if (state.activePreviewFileId && state.parsedCache[state.activePreviewFileId] && state.parsedCache[state.activePreviewFileId] !== "LOADING") {
+      loadFileIntoOperatorCanvas(state.activePreviewFileId, state.parsedCache[state.activePreviewFileId]);
+    } else {
+      renderFilesList();
+    }
+    if (state.isModalOpen) {
+      renderReviewModal();
     }
   }
 
@@ -149,45 +190,52 @@
   // ==========================================================
 
   function populateFolderDropdown() {
-    const sel = document.getElementById("op-drive-folder-select");
-    if (!sel) return;
-    const prev = sel.value || "ALL";
     const folders = getConfiguredInboxFolders();
+    const ids = ["op-drive-folder-select", "drive-modal-folder-select"];
+    const sidebarSel = document.getElementById("op-drive-folder-select");
+    const currentVal = sidebarSel ? sidebarSel.value || "ALL" : "ALL";
 
-    sel.innerHTML = "";
-    const allOpt = document.createElement("option");
-    allOpt.value = "ALL";
-    allOpt.textContent = folders.length > 1 ? `كل مجلدات الوارد (${folders.length})` : "كل مجلدات الوارد";
-    sel.appendChild(allOpt);
+    ids.forEach((id) => {
+      const sel = document.getElementById(id);
+      if (!sel) return;
+      sel.innerHTML = "";
+      const allOpt = document.createElement("option");
+      allOpt.value = "ALL";
+      allOpt.textContent = folders.length > 1 ? `كل مجلدات الوارد (${folders.length})` : "كل مجلدات الوارد";
+      sel.appendChild(allOpt);
 
-    folders.forEach((f) => {
-      const opt = document.createElement("option");
-      opt.value = f.folder_id;
-      opt.textContent = f.name || f.folder_id;
-      sel.appendChild(opt);
+      folders.forEach((f) => {
+        const opt = document.createElement("option");
+        opt.value = f.folder_id;
+        opt.textContent = f.name || f.folder_id;
+        sel.appendChild(opt);
+      });
+
+      if (currentVal !== "ALL" && folders.some((f) => f.folder_id === currentVal)) {
+        sel.value = currentVal;
+      } else {
+        sel.value = "ALL";
+      }
     });
-
-    if (prev !== "ALL" && folders.some((f) => f.folder_id === prev)) {
-      sel.value = prev;
-    } else {
-      sel.value = "ALL";
-    }
   }
 
   function populateGlobalTrainerSelect() {
-    const sel = document.getElementById("op-drive-global-trainer-select");
-    if (!sel) return;
-    const prev = sel.value;
-    sel.innerHTML = `<option value="">تلقائي من الشيت (حسب كل صف)</option>`;
-    getTrainersList().forEach((tr) => {
-      const opt = document.createElement("option");
-      opt.value = tr.id;
-      opt.textContent = tr.name || "مدرب";
-      sel.appendChild(opt);
+    const trainers = getTrainersList();
+    ["op-drive-global-trainer-select", "drive-modal-global-trainer-select"].forEach((id) => {
+      const sel = document.getElementById(id);
+      if (!sel) return;
+      const prev = sel.value;
+      sel.innerHTML = `<option value="">تلقائي من الشيت (حسب كل صف)</option>`;
+      trainers.forEach((tr) => {
+        const opt = document.createElement("option");
+        opt.value = tr.id;
+        opt.textContent = tr.name || "مدرب";
+        sel.appendChild(opt);
+      });
+      if (prev && trainers.some((tr) => tr.id === prev)) {
+        sel.value = prev;
+      }
     });
-    if (prev && getTrainersList().some((tr) => tr.id === prev)) {
-      sel.value = prev;
-    }
   }
 
   function onTabActivated() {
@@ -198,6 +246,15 @@
     } else {
       renderFilesList();
     }
+  }
+
+  function setRefreshSpin(spinning) {
+    ["op-drive-refresh-icon", "drive-modal-refresh-icon"].forEach((id) => {
+      const el = document.getElementById(id);
+      if (el) el.classList.toggle("animate-spin", spinning);
+      const btn = el ? el.closest("button") : null;
+      if (btn) btn.disabled = spinning;
+    });
   }
 
   async function refreshInboxFiles() {
@@ -226,17 +283,12 @@
           </div>`;
         if (window.lucide) lucide.createIcons();
       }
+      if (state.isModalOpen) renderReviewModal();
       return;
     }
 
     const folderSel = document.getElementById("op-drive-folder-select");
     const selectedFolderId = folderSel ? folderSel.value : "ALL";
-    const setRefreshSpin = (spinning) => {
-      const el = document.getElementById("op-drive-refresh-icon");
-      if (el) el.classList.toggle("animate-spin", spinning);
-      const btn = el ? el.closest("button") : null;
-      if (btn) btn.disabled = spinning;
-    };
     state.isLoadingList = true;
     setRefreshSpin(true);
 
@@ -266,7 +318,6 @@
       state.hasLoadedOnce = true;
       state.inboxFiles = Array.isArray(data.files) ? data.files : [];
 
-      // Keep only selections/cache for files still present in inbox
       const liveIds = new Set(state.inboxFiles.map((f) => f.id));
       for (const sid of Array.from(state.selectedFileIds)) {
         if (!liveIds.has(sid)) state.selectedFileIds.delete(sid);
@@ -274,8 +325,14 @@
       if (state.activePreviewFileId && !liveIds.has(state.activePreviewFileId)) {
         state.activePreviewFileId = null;
       }
+      if (state.modalInspectedFileId && !liveIds.has(state.modalInspectedFileId)) {
+        state.modalInspectedFileId = null;
+      }
 
       renderFilesList();
+      if (state.isModalOpen) {
+        renderReviewModal();
+      }
       if (Array.isArray(data.errors) && data.errors.length) {
         toast(`تنبيه في أحد المجلدات: ${data.errors[0].error || "تعذر الوصول"}`, "warning");
       }
@@ -292,6 +349,7 @@
           </div>`;
         if (window.lucide) lucide.createIcons();
       }
+      if (state.isModalOpen) renderReviewModal();
     } finally {
       state.isLoadingList = false;
       setRefreshSpin(false);
@@ -404,15 +462,20 @@
           <div class="flex items-start gap-2">
             <input type="checkbox" ${isChecked ? "checked" : ""} onchange="window.DriveInbox.toggleFileSelection('${esc(f.id)}', this.checked)" class="mt-0.5 w-4 h-4 rounded text-brand-primary border-slate-300 cursor-pointer shrink-0">
             <div class="min-w-0 flex-1">
-              <div class="flex items-center justify-between gap-1.5">
+              <div class="flex items-center justify-between gap-1">
                 <span class="text-[11px] font-bold text-slate-800 truncate" title="${esc(f.name)}">${esc(f.name)}</span>
-                <button type="button" onclick="window.DriveInbox.previewFile('${esc(f.id)}')" class="px-2 py-0.5 rounded-lg text-[10px] font-bold shrink-0 transition ${
-                  isPreviewing
-                    ? "bg-brand-secondary text-white"
-                    : "bg-slate-100 hover:bg-brand-secondary hover:text-white text-slate-700"
-                }">
-                  ${isPreviewing ? "قيد المعاينة" : "معاينة"}
-                </button>
+                <div class="flex items-center gap-1 shrink-0">
+                  <button type="button" onclick="window.DriveInbox.openReviewModal('${esc(f.id)}')" class="p-1 rounded-lg bg-slate-100 hover:bg-sky-100 text-brand-primary transition" title="مراجعة الجدول الكامل وتعديل البيانات">
+                    <i data-lucide="maximize-2" class="w-3 h-3"></i>
+                  </button>
+                  <button type="button" onclick="window.DriveInbox.previewFile('${esc(f.id)}')" class="px-2 py-0.5 rounded-lg text-[10px] font-bold shrink-0 transition ${
+                    isPreviewing
+                      ? "bg-brand-secondary text-white"
+                      : "bg-slate-100 hover:bg-brand-secondary hover:text-white text-slate-700"
+                  }">
+                    ${isPreviewing ? "قيد المعاينة" : "معاينة"}
+                  </button>
+                </div>
               </div>
               <div class="flex items-center gap-2 mt-0.5 text-[10px] text-slate-400">
                 ${showFolderBadge && f.inbox_folder_name ? `<span class="px-1.5 py-0.2 rounded bg-amber-50 text-amber-800 border border-amber-200 font-semibold">${esc(f.inbox_folder_name)}</span>` : ""}
@@ -437,6 +500,7 @@
 
     state.parsedCache[fileId] = "LOADING";
     renderFilesList();
+    if (state.isModalOpen) renderReviewModal();
 
     try {
       const res = await fetch("/api/drive/inbox/parse", {
@@ -454,12 +518,15 @@
       if (!res.ok) {
         throw new Error(data.detail || `فشل قراءة الملف ${fileObj.name}`);
       }
+      recomputeSummaryTrainers(data);
       state.parsedCache[fileId] = data;
       renderFilesList();
+      if (state.isModalOpen) renderReviewModal();
       return data;
     } catch (err) {
       delete state.parsedCache[fileId];
       renderFilesList();
+      if (state.isModalOpen) renderReviewModal();
       toast(err.message || "فشل قراءة ملف Drive", "error");
       return null;
     }
@@ -479,15 +546,19 @@
       if (overrideTrainer) {
         resolvedId = overrideTrainer.id;
         resolvedName = overrideTrainer.name || rTrName;
-      } else if (rTrName && typeof resolveTrainerByName === "function") {
-        const matched = resolveTrainerByName(rTrName);
+      } else if (rTrName) {
+        const matched = matchTrainerLocally(rTrName);
         if (matched) resolvedId = matched.id;
       }
 
       const fmt = typeof operatorDateFormat !== "undefined" ? operatorDateFormat : "MONTH_DAY_YEAR_AUTO";
-      const rawDate = rec.iso_date || rec.date_only || rec.raw_date || rec.training_date || "";
+      const rawDate = rec._edited_date
+        ? rec.training_date
+        : rec.iso_date || rec.date_only || rec.raw_date || rec.training_date || "";
       const formattedDate =
-        typeof formatDisplayDate === "function"
+        rec._edited_date
+          ? rec.training_date
+          : typeof formatDisplayDate === "function"
           ? formatDisplayDate(rawDate, fmt, rec.trainee_name || rec.Trainee_Name || "")
           : rec.training_date || rawDate;
 
@@ -502,19 +573,20 @@
     });
   }
 
-  function loadFileIntoOperatorCanvas(fileId, parsedData) {
+  function loadFileIntoOperatorCanvas(fileId, parsedData, targetRowIndex = 0) {
     if (!parsedData) return;
     state.activePreviewFileId = fileId;
     const prepared = buildPreparedRecordsForFile(fileId, parsedData);
 
-    // Sync with main.js operator workspace globals
     operatorRecords = prepared;
-    currentRecordIndex = 0;
+    currentRecordIndex = Math.max(0, Math.min(targetRowIndex, Math.max(0, prepared.length - 1)));
     operatorOverflowFilterActive = false;
 
     const overrideTrainerId = state.fileTrainerOverrides[fileId] || "";
     if (overrideTrainerId) {
       operatorActiveTrainerId = overrideTrainerId;
+    } else if (prepared.length && prepared[currentRecordIndex]?.trainer_id) {
+      operatorActiveTrainerId = prepared[currentRecordIndex].trainer_id;
     } else if (prepared.length && prepared[0].trainer_id) {
       operatorActiveTrainerId = prepared[0].trainer_id;
     }
@@ -531,6 +603,7 @@
     if (checked) {
       state.selectedFileIds.add(fileId);
       renderFilesList();
+      if (state.isModalOpen) renderReviewModal();
       const parsed = await parseAndCacheFile(fileId);
       if (parsed && !state.activePreviewFileId) {
         loadFileIntoOperatorCanvas(fileId, parsed);
@@ -538,6 +611,7 @@
     } else {
       state.selectedFileIds.delete(fileId);
       renderFilesList();
+      if (state.isModalOpen) renderReviewModal();
     }
   }
 
@@ -553,12 +627,13 @@
     state.fileTrainerOverrides[fileId] = trainerId || "";
     if (state.activePreviewFileId === fileId && state.parsedCache[fileId] && state.parsedCache[fileId] !== "LOADING") {
       loadFileIntoOperatorCanvas(fileId, state.parsedCache[fileId]);
+    } else {
+      renderFilesList();
     }
+    if (state.isModalOpen) renderReviewModal();
   }
 
-  function applyGlobalTrainerToSelected() {
-    const sel = document.getElementById("op-drive-global-trainer-select");
-    const chosenId = sel ? sel.value : "";
+  function applyGlobalTrainerValue(chosenId) {
     if (state.selectedFileIds.size === 0) {
       toast("يرجى تحديد ملف واحد على الأقل أولاً.", "warning");
       return;
@@ -573,6 +648,7 @@
         loadFileIntoOperatorCanvas(state.activePreviewFileId, cached);
       }
     }
+    if (state.isModalOpen) renderReviewModal();
     const tr = chosenId ? getTrainersList().find((t) => t.id === chosenId) : null;
     toast(
       tr
@@ -582,8 +658,522 @@
     );
   }
 
+  function applyGlobalTrainerToSelected() {
+    const sel = document.getElementById("op-drive-global-trainer-select");
+    applyGlobalTrainerValue(sel ? sel.value : "");
+  }
+
   // ==========================================================
-  // 3. Sequential Multi-File Queue Export + Dual Copy + Done Archive
+  // 3. Full-Width Drive Inbox Review & Editing Workspace Modal
+  // ==========================================================
+
+  async function openReviewModal(focusFileId = null) {
+    const modal = document.getElementById("drive-inbox-review-modal");
+    if (!modal) return;
+    state.isModalOpen = true;
+    modal.classList.remove("hidden");
+
+    populateFolderDropdown();
+    populateGlobalTrainerSelect();
+    syncExportCheckboxes("sidebar");
+
+    if (!state.hasLoadedOnce) {
+      await refreshInboxFiles();
+    }
+
+    if (focusFileId) {
+      state.modalInspectedFileId = focusFileId;
+    } else if (!state.modalInspectedFileId || !state.inboxFiles.some((f) => f.id === state.modalInspectedFileId)) {
+      state.modalInspectedFileId =
+        state.activePreviewFileId ||
+        Array.from(state.selectedFileIds)[0] ||
+        (state.inboxFiles[0] ? state.inboxFiles[0].id : null);
+    }
+
+    renderReviewModal();
+
+    if (state.modalInspectedFileId && !state.parsedCache[state.modalInspectedFileId]) {
+      await parseAndCacheFile(state.modalInspectedFileId);
+    }
+  }
+
+  function closeReviewModal() {
+    const modal = document.getElementById("drive-inbox-review-modal");
+    if (modal) modal.classList.add("hidden");
+    state.isModalOpen = false;
+  }
+
+  function handleModalFolderChange(folderId) {
+    const sidebarSel = document.getElementById("op-drive-folder-select");
+    if (sidebarSel) sidebarSel.value = folderId;
+    refreshInboxFiles();
+  }
+
+  function syncExportCheckboxes(source) {
+    const sDate = document.getElementById("op-drive-date-prefix");
+    const sDone = document.getElementById("op-drive-archive-done");
+    const mDate = document.getElementById("drive-modal-date-prefix");
+    const mDone = document.getElementById("drive-modal-archive-done");
+    if (source === "modal") {
+      if (sDate && mDate) sDate.checked = mDate.checked;
+      if (sDone && mDone) sDone.checked = mDone.checked;
+    } else {
+      if (mDate && sDate) mDate.checked = sDate.checked;
+      if (mDone && sDone) mDone.checked = sDone.checked;
+    }
+  }
+
+  async function inspectModalFile(fileId) {
+    state.modalInspectedFileId = fileId;
+    state.modalRowSearch = "";
+    renderReviewModal();
+    if (!state.parsedCache[fileId]) {
+      await parseAndCacheFile(fileId);
+    }
+  }
+
+  async function selectAllModalFiles(selectAll) {
+    const searchVal = (document.getElementById("drive-modal-file-search")?.value || "").trim().toLowerCase();
+    const visibleFiles = (state.inboxFiles || []).filter(
+      (f) => !searchVal || String(f.name || "").toLowerCase().includes(searchVal)
+    );
+    if (selectAll) {
+      visibleFiles.forEach((f) => state.selectedFileIds.add(f.id));
+      renderFilesList();
+      renderReviewModal();
+      for (const f of visibleFiles) {
+        if (!state.parsedCache[f.id]) {
+          await parseAndCacheFile(f.id);
+        }
+      }
+    } else {
+      visibleFiles.forEach((f) => state.selectedFileIds.delete(f.id));
+      renderFilesList();
+      renderReviewModal();
+    }
+  }
+
+  function applyGlobalTrainerFromModal() {
+    const sel = document.getElementById("drive-modal-global-trainer-select");
+    const val = sel ? sel.value : "";
+    const sidebarSel = document.getElementById("op-drive-global-trainer-select");
+    if (sidebarSel) sidebarSel.value = val;
+    applyGlobalTrainerValue(val);
+  }
+
+  function quickAddMissingTrainer(trainerName) {
+    if (typeof openTrainersModal === "function") {
+      openTrainersModal("new");
+      const nameInput = document.getElementById("trainer-name-input");
+      if (nameInput) {
+        nameInput.value = trainerName || "";
+        nameInput.focus();
+      }
+      toast(`تم تجهيز نموذج إضافة المدرب "${trainerName}" — ارفع التوقيع واضغط حفظ وسيتم الربط تلقائياً.`, "info");
+    }
+  }
+
+  function updateModalRowField(fileId, rowIndex, field, value) {
+    const cached = state.parsedCache[fileId];
+    if (!cached || cached === "LOADING" || !Array.isArray(cached.records)) return;
+    const rec = cached.records[rowIndex];
+    if (!rec) return;
+
+    if (field === "name") {
+      rec.trainee_name = value;
+      rec.Trainee_Name = value;
+    } else if (field === "date") {
+      rec.training_date = value;
+      rec.Training_Date = value;
+      rec._edited_date = true;
+    }
+
+    if (state.activePreviewFileId === fileId && Array.isArray(operatorRecords) && operatorRecords[rowIndex]) {
+      if (field === "name") {
+        operatorRecords[rowIndex].trainee_name = value;
+        operatorRecords[rowIndex].Trainee_Name = value;
+      } else if (field === "date") {
+        operatorRecords[rowIndex].training_date = value;
+        operatorRecords[rowIndex].Training_Date = value;
+      }
+      if (currentRecordIndex === rowIndex && typeof refreshOperatorCanvas === "function") {
+        refreshOperatorCanvas(false);
+      }
+    }
+  }
+
+  function dropLastWordInModalRow(fileId, rowIndex) {
+    const cached = state.parsedCache[fileId];
+    if (!cached || cached === "LOADING" || !Array.isArray(cached.records)) return;
+    const rec = cached.records[rowIndex];
+    if (!rec) return;
+    const cur = String(rec.trainee_name || rec.Trainee_Name || "").trim();
+    const parts = cur.split(/\s+/).filter(Boolean);
+    if (parts.length <= 1) return;
+    parts.pop();
+    const shortened = parts.join(" ");
+    updateModalRowField(fileId, rowIndex, "name", shortened);
+    const inputEl = document.getElementById(`drive-modal-row-name-${rowIndex}`);
+    if (inputEl) inputEl.value = shortened;
+  }
+
+  async function previewRowOnCanvas(fileId, rowIndex) {
+    const parsed = await parseAndCacheFile(fileId);
+    if (!parsed) return;
+    loadFileIntoOperatorCanvas(fileId, parsed, rowIndex);
+    closeReviewModal();
+    const rec = parsed.records?.[rowIndex];
+    toast(`معاينة الشهادة لـ: ${rec?.trainee_name || rec?.Trainee_Name || `سجل #${rowIndex + 1}`}`, "success");
+  }
+
+  async function previewActiveInspectorFileOnCanvas() {
+    const fid = state.modalInspectedFileId || Array.from(state.selectedFileIds)[0];
+    if (!fid) {
+      toast("اختر ملفاً أولاً للمعاينة.", "warning");
+      return;
+    }
+    await previewRowOnCanvas(fid, 0);
+  }
+
+  function setModalRowSearch(val) {
+    state.modalRowSearch = val || "";
+    renderModalInspectorTableOnly();
+  }
+
+  function renderReviewModal() {
+    if (!state.isModalOpen) return;
+
+    const files = state.inboxFiles || [];
+    const searchVal = (document.getElementById("drive-modal-file-search")?.value || "").trim().toLowerCase();
+    const filteredFiles = files.filter((f) => !searchVal || String(f.name || "").toLowerCase().includes(searchVal));
+
+    const subtitleEl = document.getElementById("drive-modal-subtitle");
+    const counterEl = document.getElementById("drive-modal-files-counter");
+    const globalSigBar = document.getElementById("drive-modal-global-sig-bar");
+    const listEl = document.getElementById("drive-modal-files-list");
+    const footerSummary = document.getElementById("drive-modal-footer-summary");
+    const exportBtn = document.getElementById("drive-modal-export-btn");
+    const exportLabel = document.getElementById("drive-modal-export-label");
+    const missingWarnBox = document.getElementById("drive-modal-missing-sig-warning");
+    const missingWarnText = document.getElementById("drive-modal-missing-sig-text");
+
+    const selectedCount = state.selectedFileIds.size;
+    if (subtitleEl) {
+      subtitleEl.textContent = `${files.length} ملف في الوارد • ${selectedCount} محدد للتصدير`;
+    }
+    if (counterEl) {
+      counterEl.textContent = `${selectedCount} / ${filteredFiles.length} محدد`;
+    }
+    if (globalSigBar) {
+      globalSigBar.classList.toggle("hidden", selectedCount < 2);
+    }
+
+    // Compute totals & missing signature warnings across selected files
+    let totalSelectedRows = 0;
+    const missingTrainerNames = new Set();
+    state.selectedFileIds.forEach((fid) => {
+      const cached = state.parsedCache[fid];
+      if (cached && cached !== "LOADING") {
+        totalSelectedRows += (cached.records || []).length;
+        const hasOverride = Boolean(state.fileTrainerOverrides[fid]);
+        if (!hasOverride && cached.sheet_summary && Array.isArray(cached.sheet_summary.trainers_in_sheet)) {
+          cached.sheet_summary.trainers_in_sheet.forEach((t) => {
+            if (!t.is_matched && t.name) missingTrainerNames.add(t.name);
+          });
+        }
+      }
+    });
+
+    if (footerSummary) {
+      footerSummary.textContent =
+        selectedCount > 0
+          ? `${selectedCount} ملفات محددة • ${totalSelectedRows} متدرب`
+          : "لم يتم تحديد ملفات للتصدير بعد";
+    }
+    if (exportLabel) exportLabel.textContent = `تصدير الملفات المحددة (${selectedCount})`;
+    if (exportBtn) exportBtn.disabled = selectedCount === 0 || state.isExportingQueue;
+
+    if (missingWarnBox && missingWarnText) {
+      if (missingTrainerNames.size > 0) {
+        missingWarnBox.classList.remove("hidden");
+        missingWarnText.textContent = `توقيع غير مسجل: ${Array.from(missingTrainerNames).join("، ")}`;
+      } else {
+        missingWarnBox.classList.add("hidden");
+      }
+    }
+
+    // Render left/start files list
+    if (listEl) {
+      if (!filteredFiles.length) {
+        listEl.innerHTML = `
+          <div class="text-center py-10 px-4 text-slate-400 text-xs space-y-2">
+            <i data-lucide="folder-open" class="w-8 h-8 mx-auto text-slate-300"></i>
+            <p class="font-bold text-slate-500">لا توجد ملفات مطابقة</p>
+          </div>`;
+      } else {
+        const showFolderBadge = getConfiguredInboxFolders().length > 1;
+        listEl.innerHTML = filteredFiles
+          .map((f) => {
+            const isChecked = state.selectedFileIds.has(f.id);
+            const isInspected = state.modalInspectedFileId === f.id;
+            const cached = state.parsedCache[f.id];
+            const isParsing = cached === "LOADING";
+            const summary = cached && cached !== "LOADING" ? cached.sheet_summary : null;
+            const overrideId = state.fileTrainerOverrides[f.id] || "";
+            const overrideTrainer = overrideId ? getTrainersList().find((t) => t.id === overrideId) : null;
+
+            const cardCls = isInspected
+              ? "border-brand-secondary bg-sky-50/70 ring-2 ring-brand-secondary/30 shadow-xs"
+              : isChecked
+              ? "border-brand-primary/40 bg-white hover:border-brand-secondary/60"
+              : "border-slate-200 bg-white hover:border-slate-300";
+
+            let metaHtml = "";
+            if (isParsing) {
+              metaHtml = `
+                <div class="mt-2 flex items-center gap-1.5 text-[11px] text-brand-secondary font-semibold">
+                  <i data-lucide="loader-2" class="w-3.5 h-3.5 animate-spin"></i>
+                  <span>جاري قراءة الشيت...</span>
+                </div>`;
+            } else if (summary) {
+              const trList = summary.trainers_in_sheet || [];
+              const hasUnmatched = !overrideTrainer && trList.some((t) => !t.is_matched);
+              const sigBadge = overrideTrainer
+                ? `<span class="px-1.5 py-0.5 rounded bg-sky-100 text-brand-primary text-[10px] font-bold">توقيع يدوي: ${esc(overrideTrainer.name)}</span>`
+                : hasUnmatched
+                ? `<span class="px-1.5 py-0.5 rounded bg-rose-100 text-rose-800 text-[10px] font-bold">⚠️ توقيع ناقص</span>`
+                : trList.length
+                ? `<span class="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 text-[10px] font-bold">✓ التواقيع جاهزة</span>`
+                : `<span class="px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 text-[10px] font-semibold">بدون عمود مدرب</span>`;
+
+              const datesText = (summary.dates || []).slice(0, 2).join("، ");
+              metaHtml = `
+                <div class="mt-2 flex flex-wrap items-center gap-1.5 text-[10px]">
+                  <span class="px-1.5 py-0.5 rounded bg-brand-primary/10 text-brand-primary font-bold">${summary.row_count} متدرب</span>
+                  ${sigBadge}
+                  ${datesText ? `<span class="font-mono text-slate-500">📅 ${esc(datesText)}</span>` : ""}
+                </div>`;
+            }
+
+            return `
+            <div onclick="window.DriveInbox.inspectModalFile('${esc(f.id)}')" class="p-3 rounded-2xl border cursor-pointer transition ${cardCls}">
+              <div class="flex items-start gap-2.5">
+                <input type="checkbox" ${isChecked ? "checked" : ""} onclick="event.stopPropagation()" onchange="window.DriveInbox.toggleFileSelection('${esc(f.id)}', this.checked)" class="mt-0.5 w-4 h-4 rounded text-brand-primary border-slate-300 cursor-pointer shrink-0">
+                <div class="min-w-0 flex-1">
+                  <div class="text-xs font-bold text-slate-800 break-words leading-snug">${esc(f.name)}</div>
+                  <div class="flex flex-wrap items-center gap-2 mt-1 text-[10px] text-slate-400">
+                    ${showFolderBadge && f.inbox_folder_name ? `<span class="px-1.5 py-0.2 rounded bg-amber-50 text-amber-800 border border-amber-200 font-semibold">${esc(f.inbox_folder_name)}</span>` : ""}
+                    <span class="font-mono">${esc((f.updated_at || "").slice(0, 10))}</span>
+                  </div>
+                  ${metaHtml}
+                </div>
+              </div>
+            </div>`;
+          })
+          .join("");
+      }
+    }
+
+    renderModalInspector();
+    if (window.lucide) lucide.createIcons();
+  }
+
+  function renderModalInspector() {
+    const pane = document.getElementById("drive-modal-inspector");
+    if (!pane) return;
+
+    const fid = state.modalInspectedFileId;
+    const fObj = (state.inboxFiles || []).find((f) => f.id === fid);
+
+    if (!fObj) {
+      pane.innerHTML = `
+        <div class="flex-1 flex flex-col items-center justify-center p-8 text-center text-slate-400 space-y-3">
+          <div class="w-14 h-14 rounded-2xl bg-slate-100 flex items-center justify-center">
+            <i data-lucide="file-spreadsheet" class="w-7 h-7 text-slate-300"></i>
+          </div>
+          <div class="space-y-1">
+            <p class="text-sm font-bold text-slate-600">اختر ملفاً من القائمة لاستعراض بياناته الكاملة</p>
+            <p class="text-xs text-slate-400">ستظهر هنا جميع أسماء المتدربين والتواريخ وحالة تواقيع المدربين مع إمكانية التعديل المباشر.</p>
+          </div>
+        </div>`;
+      return;
+    }
+
+    const cached = state.parsedCache[fid];
+    if (!cached || cached === "LOADING") {
+      pane.innerHTML = `
+        <div class="flex-1 flex flex-col items-center justify-center p-8 text-center text-brand-primary space-y-3">
+          <i data-lucide="loader-2" class="w-8 h-8 animate-spin text-brand-secondary"></i>
+          <p class="text-sm font-bold">جاري قراءة وتحليل ملف "${esc(fObj.name)}"...</p>
+        </div>`;
+      return;
+    }
+
+    const summary = cached.sheet_summary || {};
+    const trList = summary.trainers_in_sheet || [];
+    const progsText = (summary.programs || []).join(" / ");
+    const datesText = (summary.dates || []).join("، ");
+    const chosenTrainerId = state.fileTrainerOverrides[fid] || "";
+    const trainers = getTrainersList();
+
+    let trainersAuditHtml = "";
+    if (!trList.length) {
+      trainersAuditHtml = `<span class="px-2 py-1 rounded-lg bg-slate-100 text-slate-600 text-[11px] font-semibold">لا يوجد عمود مدرب داخل الشيت — يمكنك اختيار توقيع للملف من القائمة أدناه</span>`;
+    } else {
+      trainersAuditHtml = trList
+        .map((t) => {
+          if (t.is_matched) {
+            return `
+              <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-bold">
+                <span>✓ ${esc(t.name)}</span>
+                <span class="px-1.5 py-0.2 rounded-full bg-emerald-100 text-[10px]">${t.count}</span>
+              </span>`;
+          }
+          return `
+            <span class="inline-flex items-center gap-2 px-2.5 py-1 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-bold">
+              <span>⚠️ ${esc(t.name)} (${t.count}) — غير مسجل</span>
+              <button type="button" onclick="window.DriveInbox.quickAddMissingTrainer('${esc(t.name)}')" class="px-2 py-0.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-[10px] font-extrabold transition flex items-center gap-1 shadow-2xs">
+                <i data-lucide="user-plus" class="w-3 h-3"></i>
+                <span>إضافة توقيع</span>
+              </button>
+            </span>`;
+        })
+        .join(" ");
+    }
+
+    const trainerOpts = [
+      `<option value="" ${chosenTrainerId === "" ? "selected" : ""}>تلقائي من الشيت (حسب كل صف)</option>`,
+      ...trainers.map(
+        (tr) => `<option value="${esc(tr.id)}" ${chosenTrainerId === tr.id ? "selected" : ""}>استخدام توقيع: ${esc(tr.name)}</option>`
+      ),
+    ].join("");
+
+    pane.innerHTML = `
+      <!-- Inspector Header -->
+      <div class="p-4 border-b border-slate-200 bg-slate-50/50 space-y-3 shrink-0">
+        <div class="flex flex-wrap items-start justify-between gap-2">
+          <div class="min-w-0 flex-1">
+            <h4 class="text-sm font-black text-slate-800 break-words leading-snug">${esc(fObj.name)}</h4>
+            <div class="flex flex-wrap items-center gap-2 mt-1.5 text-[11px] text-slate-600">
+              <span class="px-2 py-0.5 rounded-full bg-brand-primary/10 text-brand-primary font-bold">${(cached.records || []).length} متدرب</span>
+              ${datesText ? `<span class="font-mono bg-white border border-slate-200 px-2 py-0.5 rounded-full">📅 ${esc(datesText)}</span>` : ""}
+              ${progsText ? `<span class="bg-sky-50 border border-sky-200 text-sky-900 font-semibold px-2 py-0.5 rounded-full">📘 ${esc(progsText)}</span>` : ""}
+            </div>
+          </div>
+        </div>
+
+        <!-- Signatures Audit Strip -->
+        <div class="flex flex-wrap items-center gap-2">
+          <span class="text-[11px] font-bold text-slate-500">تواقيع المدربين في الشيت:</span>
+          ${trainersAuditHtml}
+        </div>
+
+        <!-- Per-File Override & Row Search Toolbar -->
+        <div class="grid grid-cols-1 sm:grid-cols-12 gap-2 pt-1">
+          <div class="sm:col-span-6 flex items-center gap-2">
+            <label class="text-[11px] font-bold text-slate-600 whitespace-nowrap" for="drive-modal-file-trainer-select">توقيع هذا الملف:</label>
+            <select id="drive-modal-file-trainer-select" onchange="window.DriveInbox.setPerFileTrainer('${esc(fid)}', this.value)" class="flex-1 px-2.5 py-1.5 text-xs rounded-xl border border-slate-200 bg-white font-semibold text-slate-800 focus:outline-none focus:border-brand-secondary">
+              ${trainerOpts}
+            </select>
+          </div>
+          <div class="sm:col-span-6 relative">
+            <input type="text" id="drive-modal-row-search" value="${esc(state.modalRowSearch)}" oninput="window.DriveInbox.setModalRowSearch(this.value)" placeholder="بحث سريع باسم المتدرب أو التاريخ..." class="w-full ps-8 pe-3 py-1.5 text-xs rounded-xl border border-slate-200 bg-white focus:outline-none focus:border-brand-secondary">
+            <i data-lucide="search" class="w-3.5 h-3.5 text-slate-400 absolute start-2.5 top-2 pointer-events-none"></i>
+          </div>
+        </div>
+      </div>
+
+      <!-- Editable Records Table -->
+      <div class="flex-1 overflow-auto">
+        <table class="w-full text-start border-collapse text-xs">
+          <thead class="sticky top-0 z-10 bg-slate-100 text-slate-600 border-b border-slate-200 text-[11px]">
+            <tr>
+              <th class="py-2.5 px-3 font-bold w-12 text-center">#</th>
+              <th class="py-2.5 px-3 font-bold">اسم المتدرب (تعديل مباشر)</th>
+              <th class="py-2.5 px-3 font-bold w-40">التاريخ</th>
+              <th class="py-2.5 px-3 font-bold w-44">المدرب / التوقيع</th>
+              <th class="py-2.5 px-3 font-bold w-24 text-center">معاينة</th>
+            </tr>
+          </thead>
+          <tbody id="drive-modal-records-tbody" class="divide-y divide-slate-100">
+          </tbody>
+        </table>
+      </div>
+    `;
+
+    renderModalInspectorTableOnly();
+  }
+
+  function renderModalInspectorTableOnly() {
+    const tbody = document.getElementById("drive-modal-records-tbody");
+    if (!tbody) return;
+    const fid = state.modalInspectedFileId;
+    const cached = state.parsedCache[fid];
+    if (!cached || cached === "LOADING") return;
+
+    const records = cached.records || [];
+    const q = (state.modalRowSearch || "").trim().toLowerCase();
+    const overrideId = state.fileTrainerOverrides[fid] || "";
+    const overrideTrainer = overrideId ? getTrainersList().find((t) => t.id === overrideId) : null;
+
+    const rowsHtml = [];
+    records.forEach((rec, idx) => {
+      const nameVal = String(rec.trainee_name || rec.Trainee_Name || "");
+      const dateVal = String(rec.training_date || rec.Training_Date || rec.raw_date || "");
+      const rowTrainerName = String(rec.trainer_name || rec.Trainer_Name || "");
+
+      if (q && !nameVal.toLowerCase().includes(q) && !dateVal.toLowerCase().includes(q) && !rowTrainerName.toLowerCase().includes(q)) {
+        return;
+      }
+
+      let sigHtml = "";
+      if (overrideTrainer) {
+        sigHtml = `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-sky-50 border border-sky-200 text-brand-primary text-[11px] font-bold">✓ ${esc(overrideTrainer.name)}</span>`;
+      } else if (rowTrainerName) {
+        const matched = matchTrainerLocally(rowTrainerName);
+        if (matched) {
+          sigHtml = `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 text-[11px] font-semibold">✓ ${esc(matched.name)}</span>`;
+        } else {
+          sigHtml = `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-[11px] font-bold">⚠️ ${esc(rowTrainerName)}</span>`;
+        }
+      } else {
+        sigHtml = `<span class="text-[11px] text-slate-400">افتراضي</span>`;
+      }
+
+      rowsHtml.push(`
+        <tr class="hover:bg-slate-50/80 transition">
+          <td class="py-2 px-3 text-center font-mono text-[11px] text-slate-400 font-bold">${idx + 1}</td>
+          <td class="py-1.5 px-3">
+            <div class="flex items-center gap-1.5">
+              <input id="drive-modal-row-name-${idx}" type="text" value="${esc(nameVal)}" oninput="window.DriveInbox.updateModalRowField('${esc(fid)}', ${idx}, 'name', this.value)" class="flex-1 px-2.5 py-1 text-xs rounded-lg border border-transparent hover:border-slate-200 focus:border-brand-secondary focus:bg-white bg-transparent font-bold text-slate-800 focus:outline-none transition">
+              <button type="button" onclick="window.DriveInbox.dropLastWordInModalRow('${esc(fid)}', ${idx})" class="p-1 rounded-lg text-amber-600 hover:bg-amber-50 transition shrink-0" title="حذف آخر كلمة لتقصير الاسم">
+                <i data-lucide="scissors" class="w-3.5 h-3.5"></i>
+              </button>
+            </div>
+          </td>
+          <td class="py-1.5 px-3">
+            <input type="text" value="${esc(dateVal)}" oninput="window.DriveInbox.updateModalRowField('${esc(fid)}', ${idx}, 'date', this.value)" class="w-full px-2 py-1 text-[11px] font-mono rounded-lg border border-transparent hover:border-slate-200 focus:border-brand-secondary focus:bg-white bg-transparent text-slate-700 focus:outline-none transition">
+          </td>
+          <td class="py-1.5 px-3">${sigHtml}</td>
+          <td class="py-1.5 px-3 text-center">
+            <button type="button" onclick="window.DriveInbox.previewRowOnCanvas('${esc(fid)}', ${idx})" class="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-brand-secondary hover:text-white text-slate-700 text-[11px] font-bold transition">
+              معاينة
+            </button>
+          </td>
+        </tr>
+      `);
+    });
+
+    tbody.innerHTML =
+      rowsHtml.length > 0
+        ? rowsHtml.join("")
+        : `<tr><td colspan="5" class="py-8 text-center text-slate-400 text-xs">لا توجد صفوف مطابقة للبحث</td></tr>`;
+
+    if (window.lucide) lucide.createIcons();
+  }
+
+  // ==========================================================
+  // 4. Sequential Multi-File Queue Export + Dual Copy + Done Archive
   // ==========================================================
 
   function triggerBlobDownload(blob, filename) {
@@ -610,6 +1200,27 @@
     return fallbackName;
   }
 
+  function updateQueueProgressUI(visible, text, pct) {
+    const sBox = document.getElementById("op-drive-queue-progress");
+    const sText = document.getElementById("op-drive-queue-status-text");
+    const sPct = document.getElementById("op-drive-queue-pct");
+    const sBar = document.getElementById("op-drive-queue-bar");
+
+    const mBox = document.getElementById("drive-modal-queue-progress");
+    const mText = document.getElementById("drive-modal-queue-status-text");
+    const mPct = document.getElementById("drive-modal-queue-pct");
+
+    if (sBox) sBox.classList.toggle("hidden", !visible);
+    if (mBox) mBox.classList.toggle("hidden", !visible);
+    if (visible) {
+      if (sText) sText.textContent = text;
+      if (mText) mText.textContent = text;
+      if (sPct) sPct.textContent = `${pct}%`;
+      if (mPct) mPct.textContent = `${pct}%`;
+      if (sBar) sBar.style.width = `${Math.max(5, pct)}%`;
+    }
+  }
+
   async function exportSelectedQueue() {
     if (state.isExportingQueue) return;
 
@@ -626,17 +1237,14 @@
 
     const useDatePrefix = document.getElementById("op-drive-date-prefix")?.checked !== false;
     const archiveToDone = document.getElementById("op-drive-archive-done")?.checked !== false;
-    const progBox = document.getElementById("op-drive-queue-progress");
-    const progText = document.getElementById("op-drive-queue-status-text");
-    const progPct = document.getElementById("op-drive-queue-pct");
-    const progBar = document.getElementById("op-drive-queue-bar");
 
     state.isExportingQueue = true;
     renderFilesList();
-    if (progBox) progBox.classList.remove("hidden");
+    if (state.isModalOpen) renderReviewModal();
+    updateQueueProgressUI(true, "جاري تجهيز الطابور...", 5);
 
     const scriptUrl = (typeof getGlobalAppsScriptUrl === "function" ? getGlobalAppsScriptUrl() : "") || "";
-    const cfg = (typeof currentGlobalSettings === "object" && currentGlobalSettings) ? currentGlobalSettings : {};
+    const cfg = typeof currentGlobalSettings === "object" && currentGlobalSettings ? currentGlobalSettings : {};
 
     let succeeded = 0;
     let archivedCount = 0;
@@ -649,9 +1257,7 @@
         const fName = fObj ? fObj.name : `File_${i + 1}`;
         const basePct = Math.round((i / queueIds.length) * 100);
 
-        if (progText) progText.textContent = `ملف ${i + 1} من ${queueIds.length}: جاري تجهيز ${fName}`;
-        if (progPct) progPct.textContent = `${basePct}%`;
-        if (progBar) progBar.style.width = `${Math.max(5, basePct)}%`;
+        updateQueueProgressUI(true, `ملف ${i + 1} من ${queueIds.length}: جاري تجهيز ${fName}`, basePct);
 
         let parsed = state.parsedCache[fid];
         if (!parsed || parsed === "LOADING") {
@@ -662,15 +1268,13 @@
           continue;
         }
 
-        // If user edited records while previewing this exact file, use their live edited operatorRecords
         const recordsToExport =
           state.activePreviewFileId === fid && Array.isArray(operatorRecords) && operatorRecords.length
             ? operatorRecords
             : buildPreparedRecordsForFile(fid, parsed);
 
         try {
-          // Stage 1: Generate PDF on server & download locally
-          if (progText) progText.textContent = `ملف ${i + 1} من ${queueIds.length}: رندرة PDF لـ ${fName}`;
+          updateQueueProgressUI(true, `ملف ${i + 1} من ${queueIds.length}: رندرة PDF لـ ${fName}`, basePct + 10);
           const exportRes = await fetch("/api/export-batch", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
@@ -706,11 +1310,8 @@
           const pdfBlob = await exportRes.blob();
           triggerBlobDownload(pdfBlob, outFilename);
 
-          // Stage 2: Cloud sync (Global Output Folder + Done Archive + Move Excel)
           const midPct = Math.round(((i + 0.55) / queueIds.length) * 100);
-          if (progText) progText.textContent = `ملف ${i + 1} من ${queueIds.length}: رفع Drive وأرشفة Done...`;
-          if (progPct) progPct.textContent = `${midPct}%`;
-          if (progBar) progBar.style.width = `${midPct}%`;
+          updateQueueProgressUI(true, `ملف ${i + 1} من ${queueIds.length}: رفع Drive وأرشفة Done...`, midPct);
 
           const archiveFolderBase = outFilename.replace(/\.(pdf|zip)$/i, "");
           const syncRes = await fetch("/api/export-batch/cloud-sync", {
@@ -751,9 +1352,7 @@
         }
       }
 
-      if (progPct) progPct.textContent = "100%";
-      if (progBar) progBar.style.width = "100%";
-      if (progText) progText.textContent = `اكتمل تصدير ${succeeded} من ${queueIds.length} ملفات`;
+      updateQueueProgressUI(true, `اكتمل تصدير ${succeeded} من ${queueIds.length} ملفات`, 100);
 
       if (succeeded > 0) {
         const archiveNote = archiveToDone ? ` وتمت أرشفة ${archivedCount} في Done` : "";
@@ -769,8 +1368,9 @@
     } finally {
       state.isExportingQueue = false;
       renderFilesList();
+      if (state.isModalOpen) renderReviewModal();
       setTimeout(() => {
-        if (progBox) progBox.classList.add("hidden");
+        updateQueueProgressUI(false, "", 0);
       }, 3500);
     }
   }
@@ -781,12 +1381,27 @@
     removeInboxFolderFromModal,
     getPendingInboxFolders,
     onSettingsUpdated,
+    onTrainersUpdated,
     onTabActivated,
     refreshInboxFiles,
     toggleFileSelection,
     previewFile,
     setPerFileTrainer,
     applyGlobalTrainerToSelected,
+    openReviewModal,
+    closeReviewModal,
+    handleModalFolderChange,
+    syncExportCheckboxes,
+    inspectModalFile,
+    selectAllModalFiles,
+    applyGlobalTrainerFromModal,
+    quickAddMissingTrainer,
+    updateModalRowField,
+    dropLastWordInModalRow,
+    previewRowOnCanvas,
+    previewActiveInspectorFileOnCanvas,
+    setModalRowSearch,
+    renderReviewModal,
     exportSelectedQueue,
   };
 })();

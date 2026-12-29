@@ -6451,6 +6451,9 @@ async function fetchTrainers() {
     renderTrainersList(activeTrainers);
     renderTrainersQuickGrid(activeTrainers);
     populateOperatorTrainers(activeTrainers);
+    if (window.DriveInbox && typeof window.DriveInbox.onTrainersUpdated === "function") {
+      window.DriveInbox.onTrainersUpdated();
+    }
     if (typeof fetchPendingTrainersSummary === "function") {
       fetchPendingTrainersSummary();
     }
