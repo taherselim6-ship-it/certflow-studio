@@ -479,12 +479,15 @@ def detect_columns(columns: List[str], preferred_name_col: str = "", preferred_t
         if mapping["trainer_col"]:
             break
 
-    # 6. Heuristic check for Program / Course Column
+    # 6. Heuristic check for Program / Course Column (never match trainee/date/trainer columns)
+    excluded_cols = {mapping["name_col"], mapping["date_col"], mapping["trainer_col"]}
     for cand in PROGRAM_CANDIDATES:
         for col in columns:
+            if col in excluded_cols:
+                continue
             clean_c = col.strip().lower().replace("_", "").replace(" ", "")
             clean_cand = cand.lower().replace("_", "").replace(" ", "")
-            if clean_cand in clean_c or clean_c in clean_cand:
+            if clean_c == clean_cand or clean_cand in clean_c:
                 mapping["program_col"] = col
                 break
         if mapping["program_col"]:

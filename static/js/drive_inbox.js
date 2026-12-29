@@ -231,9 +231,14 @@
 
     const folderSel = document.getElementById("op-drive-folder-select");
     const selectedFolderId = folderSel ? folderSel.value : "ALL";
-    const iconEl = document.getElementById("op-drive-refresh-icon");
+    const setRefreshSpin = (spinning) => {
+      const el = document.getElementById("op-drive-refresh-icon");
+      if (el) el.classList.toggle("animate-spin", spinning);
+      const btn = el ? el.closest("button") : null;
+      if (btn) btn.disabled = spinning;
+    };
     state.isLoadingList = true;
-    if (iconEl) iconEl.classList.add("animate-spin");
+    setRefreshSpin(true);
 
     if (listEl) {
       listEl.innerHTML = `
@@ -289,7 +294,7 @@
       }
     } finally {
       state.isLoadingList = false;
-      if (iconEl) iconEl.classList.remove("animate-spin");
+      setRefreshSpin(false);
     }
   }
 
