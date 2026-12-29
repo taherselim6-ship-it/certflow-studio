@@ -2,5 +2,12 @@
   "drive_folder_url": "https://drive.google.com/drive/folders/1LSIhIQYSxi5FMwzUeEVC8w0Fax25A1cd?usp=drive_link",
   "drive_folder_id": "1LSIhIQYSxi5FMwzUeEVC8w0Fax25A1cd",
   "global_apps_script_url": "https://script.google.com/macros/s/AKfycbyx3ycABODVkLkbNc6IcfAWdRhEZxf4E2sJmseLUdbD0zCKQh19Wuqm9T9o0RI8yDAs/exec",
-  "drive_inbox_folders": []
+  "drive_inbox_folders": [
+    {
+      "id": "inbox_my8xyqox",
+      "name": "Abdullah",
+      "folder_id": "1hpAWA38v-g0A6VPWp8KcI7bDln_s0E6k",
+      "folder_url": "https://drive.google.com/drive/folders/1hpAWA38v-g0A6VPWp8KcI7bDln_s0E6k"
+    }
+  ]
 }
