@@ -574,7 +574,7 @@
               <div id="op-drive-queue-controls" class="hidden pt-2 border-t border-slate-200 space-y-1.5">
                 <label class="flex items-center gap-2 cursor-pointer select-none">
                   <input type="checkbox" id="op-drive-date-prefix" checked onchange="window.DriveInbox?.syncExportCheckboxes('sidebar')" class="w-3.5 h-3.5 rounded text-brand-primary border-slate-300">
-                  <span class="text-[11px] font-semibold text-slate-700">إضافة التاريخ ببداية الاسم (YYYY-MM-DD)</span>
+                  <span class="text-[11px] font-semibold text-slate-700">إضافة تاريخ التدريب ببداية الاسم (YYYY-MM-DD)</span>
                 </label>
                 <label class="flex items-center gap-2 cursor-pointer select-none">
                   <input type="checkbox" id="op-drive-archive-done" checked onchange="window.DriveInbox?.syncExportCheckboxes('sidebar')" class="w-3.5 h-3.5 rounded text-brand-primary border-slate-300">
@@ -1673,7 +1673,7 @@
         <div class="flex flex-wrap items-center gap-4 text-[11px]">
           <label class="flex items-center gap-1.5 cursor-pointer select-none font-semibold text-slate-700">
             <input type="checkbox" id="drive-modal-date-prefix" checked onchange="window.DriveInbox?.syncExportCheckboxes('modal')" class="w-3.5 h-3.5 rounded text-brand-primary border-slate-300">
-            <span>إضافة التاريخ YYYY-MM-DD</span>
+            <span>تاريخ التدريب YYYY-MM-DD</span>
           </label>
           <label class="flex items-center gap-1.5 cursor-pointer select-none font-semibold text-slate-700">
             <input type="checkbox" id="drive-modal-archive-done" checked onchange="window.DriveInbox?.syncExportCheckboxes('modal')" class="w-3.5 h-3.5 rounded text-brand-primary border-slate-300">
@@ -1699,6 +1699,51 @@
         </div>
       </div>
 
+    </div>
+  </div>
+
+  <!-- ========================================================== -->
+  <!-- MODAL 7: Pre-Export Safety Check & Confirmation Modal      -->
+  <!-- ========================================================== -->
+  <div id="drive-pre-export-modal" class="fixed inset-0 z-[55] hidden flex items-center justify-center p-3 sm:p-5">
+    <div class="fixed inset-0 modal-backdrop" onclick="window.DriveInbox?.closePreExportModal()"></div>
+    <div class="relative bg-white rounded-3xl max-w-4xl w-full max-h-[88vh] flex flex-col shadow-2xl border border-slate-200 z-10 modal-enter overflow-hidden">
+      <!-- Header -->
+      <div class="px-5 py-4 bg-brand-primary text-white border-b border-blue-900/40 flex items-center justify-between gap-3 shrink-0">
+        <div class="flex items-center gap-3 min-w-0">
+          <div class="w-9 h-9 rounded-xl bg-white/10 border border-white/20 flex items-center justify-center shrink-0">
+            <i data-lucide="shield-check" class="w-5 h-5 text-brand-success"></i>
+          </div>
+          <div class="min-w-0">
+            <h3 class="text-sm sm:text-base font-bold text-white leading-tight truncate">فحص ومراجعة قبل التصدير</h3>
+            <p id="drive-pre-export-subtitle" class="text-[11px] text-blue-200/80 truncate">التأكد من مطابقة التواقيع وتاريخ التدريب والمراجعة قبل إصدار الشهادات</p>
+          </div>
+        </div>
+        <button type="button" onclick="window.DriveInbox?.closePreExportModal()" class="w-8 h-8 rounded-xl bg-white/10 hover:bg-white/20 text-white flex items-center justify-center transition">
+          <i data-lucide="x" class="w-5 h-5"></i>
+        </button>
+      </div>
+
+      <!-- Summary Strip -->
+      <div id="drive-pre-export-summary-bar" class="px-5 py-2.5 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2 text-xs shrink-0">
+      </div>
+
+      <!-- Per-File Audit List -->
+      <div id="drive-pre-export-list" class="flex-1 overflow-y-auto p-4 sm:p-5 space-y-3 bg-slate-50/40">
+      </div>
+
+      <!-- Footer Actions -->
+      <div class="px-5 py-3.5 bg-white border-t border-slate-200 flex flex-wrap items-center justify-between gap-3 shrink-0">
+        <button type="button" onclick="window.DriveInbox?.closePreExportModal()" class="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold transition">
+          إلغاء والعودة للمراجعة
+        </button>
+        <div class="flex items-center gap-2">
+          <button type="button" id="drive-pre-export-confirm-btn" onclick="window.DriveInbox?.executeConfirmedQueueExport()" class="px-5 py-2.5 rounded-xl bg-brand-primary hover:bg-[#003866] text-white text-xs font-extrabold transition shadow-sm flex items-center gap-2">
+            <i data-lucide="check-circle-2" class="w-4 h-4 text-brand-success"></i>
+            <span id="drive-pre-export-confirm-label">تأكيد وبدء التصدير</span>
+          </button>
+        </div>
+      </div>
     </div>
   </div>
 

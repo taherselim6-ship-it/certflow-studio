@@ -10,11 +10,14 @@
     inboxFiles: [],
     parsedCache: {}, // fileId -> parsed API response (records, sheet_summary, etc.)
     selectedFileIds: new Set(),
+    reviewedFileIds: new Set(), // files actually opened/inspected by user
     fileTrainerOverrides: {}, // fileId -> "" (auto from sheet) or trainer_id
+    fileDateOverrides: {}, // fileId -> "YYYY-MM-DD"
     activePreviewFileId: null,
     modalInspectedFileId: null,
     modalRowSearch: "",
     isModalOpen: false,
+    isPreExportModalOpen: false,
     isLoadingList: false,
     isExportingQueue: false,
     hasLoadedOnce: false,
@@ -182,6 +185,9 @@
     }
     if (state.isModalOpen) {
       renderReviewModal();
+    }
+    if (state.isPreExportModalOpen) {
+      renderPreExportModal();
     }
   }
 
@@ -635,6 +641,7 @@
   async function previewFile(fileId) {
     const parsed = await parseAndCacheFile(fileId);
     if (!parsed) return;
+    state.reviewedFileIds.add(fileId);
     loadFileIntoOperatorCanvas(fileId, parsed);
     const fObj = state.inboxFiles.find((f) => f.id === fileId);
     toast(`تم تحميل ${parsed.records?.length || 0} سجل للمعاينة من ${fObj?.name || "الملف"}`, "success");
@@ -648,6 +655,7 @@
       renderFilesList();
     }
     if (state.isModalOpen) renderReviewModal();
+    if (state.isPreExportModalOpen) renderPreExportModal();
   }
 
   function applyGlobalTrainerValue(chosenId) {
@@ -743,6 +751,7 @@
   async function inspectModalFile(fileId) {
     state.modalInspectedFileId = fileId;
     state.modalRowSearch = "";
+    state.reviewedFileIds.add(fileId);
     renderReviewModal();
     if (!state.parsedCache[fileId]) {
       await parseAndCacheFile(fileId);
@@ -1238,7 +1247,291 @@
     }
   }
 
+  function getTodayIso() {
+    const d = new Date();
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, "0");
+    const day = String(d.getDate()).padStart(2, "0");
+    return `${y}-${m}-${day}`;
+  }
+
+  function getEffectiveTrainingDate(fileId) {
+    const manual = String(state.fileDateOverrides[fileId] || "").trim();
+    if (/^\d{4}-\d{2}-\d{2}$/.test(manual)) {
+      return { date: manual, source: "manual" };
+    }
+    const cached = state.parsedCache[fileId];
+    const sheetDate =
+      cached && cached !== "LOADING" ? String(cached.sheet_summary?.primary_training_date || "").trim() : "";
+    if (/^\d{4}-\d{2}-\d{2}$/.test(sheetDate)) {
+      return { date: sheetDate, source: "training" };
+    }
+    return { date: getTodayIso(), source: "today" };
+  }
+
+  function setFileDateOverride(fileId, val) {
+    state.fileDateOverrides[fileId] = String(val || "").trim();
+    if (state.isPreExportModalOpen) renderPreExportModal();
+  }
+
+  async function saveAliasFromPreExport(fileId, rawSheetName, trainerId) {
+    if (!trainerId) {
+      toast("اختر المدرب أولاً من القائمة قبل الحفظ كاسم بديل.", "warning");
+      return;
+    }
+    try {
+      const res = await fetch(`/api/trainers/${encodeURIComponent(trainerId)}/aliases`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ alias: rawSheetName }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data.detail || "تعذر حفظ الاسم البديل");
+      }
+      state.fileTrainerOverrides[fileId] = "";
+      if (typeof fetchTrainers === "function") {
+        await fetchTrainers();
+      }
+      toast(`تم حفظ "${rawSheetName}" كاسم بديل للمدرب — سيتم التعرف عليه تلقائياً مستقبلاً.`, "success");
+    } catch (err) {
+      toast(err.message || "فشل حفظ الاسم البديل", "error");
+    }
+  }
+
+  function reviewFileFromPreExport(fileId) {
+    closePreExportModal();
+    openReviewModal(fileId);
+  }
+
+  function closePreExportModal() {
+    const modal = document.getElementById("drive-pre-export-modal");
+    if (modal) modal.classList.add("hidden");
+    state.isPreExportModalOpen = false;
+  }
+
+  async function openPreExportCheckModal() {
+    if (state.isExportingQueue) return;
+    if (typeof operatorActiveTemplate === "undefined" || !operatorActiveTemplate) {
+      toast("يرجى اختيار الشركة وقالب الشهادة أولاً قبل التصدير.", "warning");
+      return;
+    }
+    const queueIds = Array.from(state.selectedFileIds);
+    if (!queueIds.length) {
+      toast("يرجى تحديد ملف واحد على الأقل من قائمة وارد Drive.", "warning");
+      return;
+    }
+
+    const modal = document.getElementById("drive-pre-export-modal");
+    if (!modal) {
+      await executeConfirmedQueueExport();
+      return;
+    }
+    state.isPreExportModalOpen = true;
+    modal.classList.remove("hidden");
+
+    const listEl = document.getElementById("drive-pre-export-list");
+    if (listEl) {
+      listEl.innerHTML = `
+        <div class="py-10 text-center text-xs text-brand-primary font-bold flex items-center justify-center gap-2">
+          <i data-lucide="loader-2" class="w-5 h-5 animate-spin text-brand-secondary"></i>
+          <span>جاري فحص الملفات والتواقيع وتواريخ التدريب...</span>
+        </div>`;
+      if (window.lucide) lucide.createIcons();
+    }
+
+    for (const fid of queueIds) {
+      if (!state.parsedCache[fid] || state.parsedCache[fid] === "LOADING") {
+        await parseAndCacheFile(fid);
+      }
+    }
+    renderPreExportModal();
+  }
+
+  function renderPreExportModal() {
+    if (!state.isPreExportModalOpen) return;
+    const queueIds = Array.from(state.selectedFileIds);
+    const listEl = document.getElementById("drive-pre-export-list");
+    const summaryBar = document.getElementById("drive-pre-export-summary-bar");
+    const confirmBtn = document.getElementById("drive-pre-export-confirm-btn");
+    const confirmLabel = document.getElementById("drive-pre-export-confirm-label");
+    const useDatePrefix = document.getElementById("op-drive-date-prefix")?.checked !== false;
+    const trainers = getTrainersList();
+
+    let errorCount = 0;
+    let warnCount = 0;
+    let totalRows = 0;
+
+    const cardsHtml = queueIds.map((fid) => {
+      const fObj = state.inboxFiles.find((f) => f.id === fid);
+      const fName = fObj ? fObj.name : fid;
+      const cleanBase = String(fName).replace(/\.(xlsx|xls|csv|pdf|zip)$/i, "");
+      const cached = state.parsedCache[fid];
+      const summary = cached && cached !== "LOADING" ? cached.sheet_summary : null;
+      const rowCount = cached && cached !== "LOADING" ? (cached.records || []).length : 0;
+      totalRows += rowCount;
+
+      const isReviewed = state.reviewedFileIds.has(fid);
+      if (!isReviewed) warnCount += 1;
+
+      const dateInfo = getEffectiveTrainingDate(fid);
+      const previewName =
+        useDatePrefix && !/^\d{4}-\d{2}-\d{2}\b/.test(cleanBase)
+          ? `${dateInfo.date} - ${cleanBase}`
+          : cleanBase;
+
+      const dateSourceBadge =
+        dateInfo.source === "training"
+          ? `<span class="px-2 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 text-[10px] font-bold">من تاريخ التدريب</span>`
+          : dateInfo.source === "manual"
+          ? `<span class="px-2 py-0.5 rounded-full bg-sky-50 border border-sky-200 text-brand-primary text-[10px] font-bold">تاريخ مخصص</span>`
+          : `<span class="px-2 py-0.5 rounded-full bg-amber-50 border border-amber-200 text-amber-800 text-[10px] font-bold">تاريخ اليوم (احتياطي)</span>`;
+
+      const overrideId = state.fileTrainerOverrides[fid] || "";
+      const overrideTrainer = overrideId ? trainers.find((t) => t.id === overrideId) : null;
+      const trList = summary?.trainers_in_sheet || [];
+      const unmatchedList = trList.filter((t) => !t.is_matched);
+      const matchedList = trList.filter((t) => t.is_matched);
+
+      let statusHtml = "";
+      let cardBorder = "border-emerald-200 bg-white";
+
+      if (!overrideTrainer && unmatchedList.length > 0) {
+        errorCount += 1;
+        cardBorder = "border-rose-300 bg-rose-50/30";
+        statusHtml = unmatchedList
+          .map((u, uIdx) => {
+            const aliasSelectId = `pre-export-alias-sel-${fid.replace(/[^a-zA-Z0-9_-]/g, "")}-${uIdx}`;
+            const trainerOpts = [
+              `<option value="">— اختر مدرب مسجل للربط —</option>`,
+              ...trainers.map((tr) => `<option value="${esc(tr.id)}">${esc(tr.name)}</option>`),
+            ].join("");
+            return `
+              <div class="p-2.5 rounded-xl bg-rose-50 border border-rose-200 space-y-2">
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                  <span class="text-xs font-bold text-rose-800">⚠️ المدرب "${esc(u.name)}" (${u.count} صف) غير مسجل في قاعدة التواقيع</span>
+                  <button type="button" onclick="window.DriveInbox.quickAddMissingTrainer('${esc(u.name)}')" class="px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-bold transition flex items-center gap-1">
+                    <i data-lucide="user-plus" class="w-3.5 h-3.5"></i>
+                    <span>إضافة توقيع جديد</span>
+                  </button>
+                </div>
+                <div class="flex flex-wrap items-center gap-1.5">
+                  <select id="${aliasSelectId}" onchange="window.DriveInbox.setPerFileTrainer('${esc(fid)}', this.value)" class="flex-1 min-w-[180px] px-2.5 py-1.5 text-xs rounded-lg border border-rose-200 bg-white font-semibold text-slate-800">
+                    ${trainerOpts}
+                  </select>
+                  <button type="button" onclick="window.DriveInbox.saveAliasFromPreExport('${esc(fid)}', '${esc(u.name)}', document.getElementById('${aliasSelectId}')?.value)" class="px-2.5 py-1.5 rounded-lg bg-brand-primary hover:bg-[#003866] text-white text-[11px] font-bold transition whitespace-nowrap" title="حفظ هذا الاسم كاسم بديل للمدرب المختار ليتم التعرف عليه تلقائياً مستقبلاً">
+                    حفظ كاسم بديل للمستقبل
+                  </button>
+                </div>
+              </div>`;
+          })
+          .join("");
+      } else if (
+        overrideTrainer &&
+        matchedList.length > 0 &&
+        !matchedList.some((m) => m.matched_trainer_id === overrideTrainer.id)
+      ) {
+        warnCount += 1;
+        cardBorder = "border-amber-300 bg-amber-50/30";
+        const sheetNames = matchedList.map((m) => m.name).join("، ");
+        statusHtml = `
+          <div class="p-2.5 rounded-xl bg-amber-50 border border-amber-200 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-900">
+            <span>⚠️ <strong>تعارض توقيع:</strong> الشيت مكتوب فيه <strong>${esc(sheetNames)}</strong>، لكنك اخترت توقيع <strong>${esc(overrideTrainer.name)}</strong>.</span>
+            <button type="button" onclick="window.DriveInbox.setPerFileTrainer('${esc(fid)}', '')" class="px-2.5 py-1 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-bold transition">
+              إرجاع للتلقائي من الشيت
+            </button>
+          </div>`;
+      } else if (overrideTrainer) {
+        statusHtml = `<div class="text-xs font-bold text-brand-primary bg-sky-50 border border-sky-200 px-3 py-1.5 rounded-xl">✓ سيُستخدم توقيع: ${esc(overrideTrainer.name)}</div>`;
+      } else if (matchedList.length > 0) {
+        const names = matchedList.map((m) => `${m.name} (${m.count})`).join("، ");
+        statusHtml = `<div class="text-xs font-bold text-emerald-800 bg-emerald-50 border border-emerald-200 px-3 py-1.5 rounded-xl">✓ التوقيع مطابق تلقائياً: ${esc(names)}</div>`;
+      } else {
+        warnCount += 1;
+        cardBorder = "border-amber-200 bg-amber-50/20";
+        const trainerOpts = [
+          `<option value="">— اختر توقيع للملف (الشيت بدون عمود مدرب) —</option>`,
+          ...trainers.map((tr) => `<option value="${esc(tr.id)}">${esc(tr.name)}</option>`),
+        ].join("");
+        statusHtml = `
+          <div class="flex items-center gap-2">
+            <span class="text-[11px] font-bold text-amber-800 whitespace-nowrap">⚠️ بدون عمود مدرب:</span>
+            <select onchange="window.DriveInbox.setPerFileTrainer('${esc(fid)}', this.value)" class="flex-1 px-2.5 py-1 text-xs rounded-lg border border-amber-200 bg-white font-semibold text-slate-800">
+              ${trainerOpts}
+            </select>
+          </div>`;
+      }
+
+      const reviewBadge = isReviewed
+        ? `<span class="px-2 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 text-[10px] font-bold">✓ تمت المراجعة</span>`
+        : `<span class="px-2 py-0.5 rounded-full bg-amber-100 border border-amber-300 text-amber-900 text-[10px] font-bold">⚠️ لم يُراجع بعد</span>`;
+
+      return `
+        <div class="p-4 rounded-2xl border shadow-2xs space-y-3 ${cardBorder}">
+          <div class="flex flex-wrap items-start justify-between gap-2">
+            <div class="min-w-0 flex-1">
+              <div class="text-xs sm:text-sm font-black text-slate-800 break-words">${esc(fName)}</div>
+              <div class="flex flex-wrap items-center gap-2 mt-1">
+                <span class="px-2 py-0.5 rounded-full bg-brand-primary/10 text-brand-primary text-[10px] font-bold">${rowCount} متدرب</span>
+                ${reviewBadge}
+                ${dateSourceBadge}
+              </div>
+            </div>
+            <button type="button" onclick="window.DriveInbox.reviewFileFromPreExport('${esc(fid)}')" class="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-sky-100 text-brand-primary text-[11px] font-bold transition flex items-center gap-1 shrink-0">
+              <i data-lucide="table-2" class="w-3.5 h-3.5"></i>
+              <span>مراجعة الجدول</span>
+            </button>
+          </div>
+
+          ${statusHtml}
+
+          <div class="pt-2 border-t border-slate-200/70 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+            <div class="flex items-center gap-2">
+              <label class="font-bold text-slate-600">تاريخ التسمية:</label>
+              <input type="date" value="${esc(dateInfo.date)}" onchange="window.DriveInbox.setFileDateOverride('${esc(fid)}', this.value)" class="px-2 py-1 rounded-lg border border-slate-200 bg-white font-mono text-xs font-bold text-slate-800">
+            </div>
+            <div class="text-[11px] text-slate-500 font-mono truncate max-w-full" title="${esc(previewName)}">
+              📁 <span class="font-bold text-slate-700">${esc(previewName)}</span>
+            </div>
+          </div>
+        </div>`;
+    });
+
+    if (listEl) listEl.innerHTML = cardsHtml.join("");
+
+    const totalIssues = errorCount + warnCount;
+    if (summaryBar) {
+      summaryBar.innerHTML = `
+        <div class="flex flex-wrap items-center gap-2 font-bold">
+          <span class="text-slate-700">${queueIds.length} ملفات • ${totalRows} متدرب</span>
+          ${errorCount > 0 ? `<span class="px-2.5 py-0.5 rounded-full bg-rose-100 text-rose-800 border border-rose-200">${errorCount} خطأ توقيع</span>` : ""}
+          ${warnCount > 0 ? `<span class="px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-900 border border-amber-200">${warnCount} تنبيه مراجعة/تعارض</span>` : ""}
+          ${totalIssues === 0 ? `<span class="px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-200">✓ جميع الملفات مراجعة ومطابقة 100%</span>` : ""}
+        </div>
+        <span class="text-[11px] text-slate-500">القالب: <strong class="text-brand-primary">${esc(operatorActiveTemplate?.name || "—")}</strong></span>
+      `;
+    }
+
+    if (confirmBtn && confirmLabel) {
+      if (totalIssues > 0) {
+        confirmBtn.className =
+          "px-5 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-extrabold transition shadow-sm flex items-center gap-2";
+        confirmLabel.textContent = `تجاهل التحذيرات والمتابعة بالتصدير (${queueIds.length})`;
+      } else {
+        confirmBtn.className =
+          "px-5 py-2.5 rounded-xl bg-brand-primary hover:bg-[#003866] text-white text-xs font-extrabold transition shadow-sm flex items-center gap-2";
+        confirmLabel.textContent = `تأكيد وبدء التصدير (${queueIds.length})`;
+      }
+    }
+
+    if (window.lucide) lucide.createIcons();
+  }
+
   async function exportSelectedQueue() {
+    await openPreExportCheckModal();
+  }
+
+  async function executeConfirmedQueueExport() {
     if (state.isExportingQueue) return;
 
     if (typeof operatorActiveTemplate === "undefined" || !operatorActiveTemplate) {
@@ -1251,6 +1544,8 @@
       toast("يرجى تحديد ملف واحد على الأقل من قائمة وارد Drive.", "warning");
       return;
     }
+
+    closePreExportModal();
 
     const useDatePrefix = document.getElementById("op-drive-date-prefix")?.checked !== false;
     const archiveToDone = document.getElementById("op-drive-archive-done")?.checked !== false;
@@ -1290,6 +1585,8 @@
             ? operatorRecords
             : buildPreparedRecordsForFile(fid, parsed);
 
+        const effectiveDateInfo = getEffectiveTrainingDate(fid);
+
         try {
           updateQueueProgressUI(true, `ملف ${i + 1} من ${queueIds.length}: رندرة PDF لـ ${fName}`, basePct + 10);
           const exportRes = await fetch("/api/export-batch", {
@@ -1304,6 +1601,7 @@
               skip_cloud_sync: true,
               keep_file_for_sync: true,
               date_prefix: useDatePrefix,
+              custom_date_prefix: effectiveDateInfo.date,
               custom_base_name: fName,
               archive_to_done: archiveToDone,
               inbox_folder_id: fObj?.inbox_folder_id || "",
@@ -1420,6 +1718,12 @@
     setModalRowSearch,
     renderReviewModal,
     syncFooterExportButton,
+    openPreExportCheckModal,
+    closePreExportModal,
+    setFileDateOverride,
+    saveAliasFromPreExport,
+    reviewFileFromPreExport,
+    executeConfirmedQueueExport,
     exportSelectedQueue,
   };
 })();

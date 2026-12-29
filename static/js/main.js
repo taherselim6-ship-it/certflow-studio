@@ -2161,7 +2161,13 @@ function populateColumnMappings(columns, bestName, bestDate, bestTrainer = "") {
 
 function resolveTrainerByName(rawName) {
   if (!rawName || !activeTrainers || activeTrainers.length === 0) return null;
-  return activeTrainers.find((tr) => trainerNamesMatch(rawName, tr.name)) || null;
+  return (
+    activeTrainers.find((tr) => {
+      if (trainerNamesMatch(rawName, tr.name)) return true;
+      const aliases = Array.isArray(tr.aliases) ? tr.aliases : [];
+      return aliases.some((al) => al && trainerNamesMatch(rawName, al));
+    }) || null
+  );
 }
 
 function resolveRecordTrainer(rec) {

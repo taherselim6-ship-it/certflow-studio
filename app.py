@@ -385,6 +385,25 @@ async def update_trainer(
         raise HTTPException(status_code=500, detail=f"حدث خطأ أثناء تحديث بيانات المدرب: {str(e)}")
 
 
+class TrainerAliasRequest(BaseModel):
+    alias: str
+
+
+@app.post("/api/trainers/{trainer_id}/aliases")
+async def add_trainer_alias_endpoint(trainer_id: str, req: TrainerAliasRequest):
+    """Saves an alternative sheet name (alias) for a trainer to enable future auto-matching."""
+    check_storage_write_allowed()
+    try:
+        updated = await asyncio.to_thread(trainer_manager.add_trainer_alias, trainer_id, req.alias)
+        if not updated:
+            raise HTTPException(status_code=404, detail="لم يتم العثور على المدرب المطلوب")
+        return {"status": "ok", "trainer": updated}
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except RuntimeError as e:
+        raise HTTPException(status_code=503, detail=str(e))
+
+
 @app.delete("/api/trainers/{trainer_id}")
 async def delete_trainer(trainer_id: str):
     check_storage_write_allowed()
@@ -1113,6 +1132,7 @@ class BatchExportRequest(BaseModel):
     skip_cloud_sync: bool = False
     keep_file_for_sync: bool = False
     date_prefix: bool = False
+    custom_date_prefix: Optional[str] = None
     custom_base_name: Optional[str] = None
     archive_to_done: bool = False
     inbox_folder_id: Optional[str] = None
@@ -1273,6 +1293,7 @@ async def export_batch_endpoint(req: BatchExportRequest):
             drive_folder_id=drive_folder_id,
             skip_cloud_sync=req.skip_cloud_sync,
             date_prefix=req.date_prefix,
+            custom_date_prefix=req.custom_date_prefix,
             custom_base_name=req.custom_base_name,
             archive_to_done=req.archive_to_done,
             inbox_folder_id=req.inbox_folder_id,

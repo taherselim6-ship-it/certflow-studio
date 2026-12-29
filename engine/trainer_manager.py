@@ -368,6 +368,7 @@ def create_trainer(
         trainer_record = {
             "id": trainer_id,
             "name": name.strip(),
+            "aliases": [],
             "sheet_url": sheet_url.strip(),
             "script_url": script_url.strip() if script_url else "",
             "name_col": name_col.strip() or "الاسم",
@@ -543,6 +544,39 @@ def delete_trainer(trainer_id: str) -> bool:
 
         save_trainers_store(remaining, sync=True)
         return True
+
+
+def add_trainer_alias(trainer_id: str, alias: str) -> Optional[Dict[str, Any]]:
+    """Adds an alternative sheet name (alias) to a trainer for future auto-matching."""
+    if github_sync.is_configured() and not github_sync.is_hydration_healthy():
+        raise RuntimeError(
+            "Storage is in read-only emergency mode: remote trainers could not be verified on startup."
+        )
+
+    clean_alias = str(alias or "").strip()
+    if not clean_alias:
+        raise ValueError("الاسم البديل لا يمكن أن يكون فارغاً.")
+
+    with github_sync.store_lock("trainers", TRAINERS_STORE_DIR / ".trainers.lock"):
+        trainers = load_trainers()
+        target = None
+        for t in trainers:
+            if t.get("id") == trainer_id:
+                target = t
+                break
+        if not target:
+            return None
+
+        existing = [str(a).strip() for a in (target.get("aliases") or []) if str(a).strip()]
+        lower_set = {a.lower() for a in existing}
+        if target.get("name"):
+            lower_set.add(str(target.get("name")).strip().lower())
+        if clean_alias.lower() not in lower_set:
+            existing.append(clean_alias)
+            target["aliases"] = existing
+            target["updated_at"] = time.strftime("%Y-%m-%d %H:%M:%S")
+            save_trainers_store(trainers, sync=True)
+        return target
 
 
 def get_signature_path(filename: str) -> Optional[Path]:

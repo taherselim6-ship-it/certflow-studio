@@ -502,6 +502,116 @@ def detect_columns(columns: List[str], preferred_name_col: str = "", preferred_t
     return mapping
 
 
+_EN_MONTH_MAP = {
+    "jan": 1, "january": 1,
+    "feb": 2, "february": 2,
+    "mar": 3, "march": 3,
+    "apr": 4, "april": 4,
+    "may": 5,
+    "jun": 6, "june": 6,
+    "jul": 7, "july": 7,
+    "aug": 8, "august": 8,
+    "sep": 9, "sept": 9, "september": 9,
+    "oct": 10, "october": 10,
+    "nov": 11, "november": 11,
+    "dec": 12, "december": 12,
+}
+
+_AR_MONTH_MAP = {
+    "يناير": 1, "كانون الثاني": 1,
+    "فبراير": 2, "شباط": 2,
+    "مارس": 3, "آذار": 3, "اذار": 3,
+    "أبريل": 4, "ابريل": 4, "نيسان": 4,
+    "مايو": 5, "أيار": 5, "ايار": 5,
+    "يونيو": 6, "حزيران": 6,
+    "يوليو": 7, "تموز": 7,
+    "أغسطس": 8, "اغسطس": 8, "آب": 8, "اب": 8,
+    "سبتمبر": 9, "أيلول": 9, "ايلول": 9,
+    "أكتوبر": 10, "اكتوبر": 10, "تشرين الأول": 10, "تشرين الاول": 10,
+    "نوفمبر": 11, "تشرين الثاني": 11,
+    "ديسمبر": 12, "كانون الأول": 12, "كانون الاول": 12,
+}
+
+
+def extract_iso_date_from_text(raw_val: Any) -> str:
+    """
+    Extracts a clean YYYY-MM-DD date from a single date or human-readable range
+    such as '3-4 January 2027', '3&4Jan 2027', '6 January 2027', or '2027-01-03'.
+    For ranges, returns the start (first) day so folders sort chronologically by session start.
+    """
+    s = clean_text(raw_val)
+    if not s:
+        return ""
+
+    # 1. Exact or embedded YYYY-MM-DD
+    m_iso = re.search(r"(\d{4})[/-](\d{1,2})[/-](\d{1,2})", s)
+    if m_iso:
+        try:
+            d_obj = date(int(m_iso.group(1)), int(m_iso.group(2)), int(m_iso.group(3)))
+            return d_obj.strftime("%Y-%m-%d")
+        except Exception:
+            pass
+
+    # 2. DD/MM/YYYY or DD-MM-YYYY
+    m_dmy = re.search(r"(\d{1,2})[/-](\d{1,2})[/-](\d{4})", s)
+    if m_dmy:
+        try:
+            d_obj = date(int(m_dmy.group(3)), int(m_dmy.group(2)), int(m_dmy.group(1)))
+            return d_obj.strftime("%Y-%m-%d")
+        except Exception:
+            pass
+
+    # 3. English day/range + Month + Year: e.g. "3-4 January 2027", "3&4 Jan 2027", "6 January 2027"
+    m_en = re.search(
+        r"(\d{1,2})(?:\s*(?:-|–|&|and|to|,)\s*\d{1,2})?\s*([A-Za-z]+)\.?\s*,?\s*(\d{4})",
+        s,
+        flags=re.IGNORECASE,
+    )
+    if m_en:
+        day_num = int(m_en.group(1))
+        mon_num = _EN_MONTH_MAP.get(m_en.group(2).lower())
+        year_num = int(m_en.group(3))
+        if mon_num:
+            try:
+                return date(year_num, mon_num, day_num).strftime("%Y-%m-%d")
+            except Exception:
+                pass
+
+    # 4. English Month + day/range + Year: e.g. "January 3-4, 2027"
+    m_en2 = re.search(
+        r"([A-Za-z]+)\.?\s+(\d{1,2})(?:\s*(?:-|–|&|and|to)\s*\d{1,2})?\s*,?\s*(\d{4})",
+        s,
+        flags=re.IGNORECASE,
+    )
+    if m_en2:
+        mon_num = _EN_MONTH_MAP.get(m_en2.group(1).lower())
+        day_num = int(m_en2.group(2))
+        year_num = int(m_en2.group(3))
+        if mon_num:
+            try:
+                return date(year_num, mon_num, day_num).strftime("%Y-%m-%d")
+            except Exception:
+                pass
+
+    # 5. Arabic day + Month + Year
+    for ar_mon, mon_num in _AR_MONTH_MAP.items():
+        if ar_mon in s:
+            nums = re.findall(r"\d+", s)
+            year_num = next((int(n) for n in nums if len(n) == 4 and 2000 <= int(n) <= 2100), None)
+            day_num = next((int(n) for n in nums if len(n) <= 2 and 1 <= int(n) <= 31), None)
+            if year_num and day_num:
+                try:
+                    return date(year_num, mon_num, day_num).strftime("%Y-%m-%d")
+                except Exception:
+                    pass
+
+    # 6. Fallback to standard parser
+    d_obj, _ = parse_and_strip_date(s)
+    if d_obj:
+        return d_obj.strftime("%Y-%m-%d")
+    return ""
+
+
 def summarize_sheet_metadata(
     parsed_result: Dict[str, Any],
     saved_trainers: Optional[List[Dict[str, Any]]] = None,
@@ -511,6 +621,7 @@ def summarize_sheet_metadata(
       - row_count
       - programs (unique non-empty values from detected program column)
       - dates (unique non-empty date values)
+      - primary_training_date (YYYY-MM-DD extracted from training dates for Drive sorting)
       - trainers_in_sheet (unique trainer names with row counts & saved-trainer match status)
       - trainer_count, has_multiple_trainers, all_trainers_matched
     """
@@ -523,6 +634,7 @@ def summarize_sheet_metadata(
     programs_lower: set = set()
     dates_seen: List[str] = []
     dates_set: set = set()
+    iso_dates_found: List[str] = []
     trainer_counts: Dict[str, int] = {}
     trainer_display: Dict[str, str] = {}
 
@@ -538,6 +650,9 @@ def summarize_sheet_metadata(
         if d_val and d_val not in dates_set:
             dates_set.add(d_val)
             dates_seen.append(d_val)
+            extracted_iso = extract_iso_date_from_text(d_val)
+            if extracted_iso:
+                iso_dates_found.append(extracted_iso)
 
         t_val = clean_text(rec.get("trainer_name") or rec.get("Trainer_Name") or "")
         if t_val:
@@ -555,7 +670,8 @@ def summarize_sheet_metadata(
         matched_name = None
         for st in saved_list:
             st_name = st.get("name", "")
-            if trainer_names_match(disp_name, st_name):
+            candidates = [st_name] + [a for a in (st.get("aliases") or []) if a]
+            if any(trainer_names_match(disp_name, cand) for cand in candidates):
                 matched_id = st.get("id")
                 matched_name = st_name
                 break
@@ -569,11 +685,13 @@ def summarize_sheet_metadata(
 
     trainers_in_sheet.sort(key=lambda x: x["count"], reverse=True)
     trainer_count = len(trainers_in_sheet)
+    primary_training_date = min(iso_dates_found) if iso_dates_found else ""
     return {
         "row_count": len(records),
         "program_col": program_col,
         "programs": programs_seen,
         "dates": dates_seen,
+        "primary_training_date": primary_training_date,
         "trainers_in_sheet": trainers_in_sheet,
         "trainer_count": trainer_count,
         "has_multiple_trainers": trainer_count > 1,

@@ -224,6 +224,7 @@ def execute_batch_export(
     drive_folder_id: Optional[str] = None,
     skip_cloud_sync: bool = False,
     date_prefix: bool = False,
+    custom_date_prefix: Optional[str] = None,
     custom_base_name: Optional[str] = None,
     archive_to_done: bool = False,
     inbox_folder_id: Optional[str] = None,
@@ -243,6 +244,11 @@ def execute_batch_export(
     timestamp = now.strftime("%Y%m%d_%H%M%S")
     today_iso = now.strftime("%Y-%m-%d")
 
+    # Prefer explicit training date (YYYY-MM-DD) when provided, fallback to today's date
+    effective_prefix_date = today_iso
+    if custom_date_prefix and re.match(r"^\d{4}-\d{2}-\d{2}$", str(custom_date_prefix).strip()):
+        effective_prefix_date = str(custom_date_prefix).strip()
+
     # Extract training date from first selected record, fallback to YYYY-MM-DD
     first_rec = records[selected_indices[0]] if selected_indices and len(records) > selected_indices[0] else {}
     raw_training_date = (
@@ -255,14 +261,14 @@ def execute_batch_export(
     clean_date = sanitize_filename(str(raw_training_date).strip())
     tpl_name = sanitize_filename(template_config.get("name", "Certificate"))
 
-    # Determine user-facing output base name (supports YYYY-MM-DD prefix for newest-first Drive sorting)
+    # Determine user-facing output base name (supports YYYY-MM-DD prefix for chronological Drive sorting)
     if custom_base_name and str(custom_base_name).strip():
         raw_base = re.sub(r"\.(xlsx|xls|csv|pdf|zip)$", "", str(custom_base_name).strip(), flags=re.IGNORECASE)
         display_base = sanitize_drive_display_name(raw_base)
         if date_prefix and not re.match(r"^\d{4}-\d{2}-\d{2}\b", display_base):
-            display_base = f"{today_iso} - {display_base}"
+            display_base = f"{effective_prefix_date} - {display_base}"
     elif date_prefix:
-        display_base = sanitize_drive_display_name(f"{today_iso} - {template_config.get('name', 'Certificate')}")
+        display_base = sanitize_drive_display_name(f"{effective_prefix_date} - {template_config.get('name', 'Certificate')}")
     else:
         display_base = f"{tpl_name}_{clean_date}"
 
