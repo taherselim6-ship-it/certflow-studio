@@ -1694,6 +1694,19 @@ function updateEmptyStateSteps() {
 // 2. Dual Data Source Tabs (Google Sheet vs Excel)
 // ----------------------------------------------------------
 
+function switchOperatorSidebarSection(section) {
+  const tabs = ["data", "edit", "format"];
+  const activeCls = "py-1.5 px-2 rounded-xl text-[11px] font-bold bg-brand-primary text-white shadow-2xs transition flex items-center justify-center gap-1 relative";
+  const inactiveCls = "py-1.5 px-2 rounded-xl text-[11px] font-semibold text-slate-600 hover:bg-slate-100 transition flex items-center justify-center gap-1 relative";
+  tabs.forEach((key) => {
+    const btn = document.getElementById(`op-side-tab-${key}`);
+    const pane = document.getElementById(`op-sidebar-pane-${key}`);
+    if (btn) btn.className = key === section ? activeCls : inactiveCls;
+    if (pane) pane.classList.toggle("hidden", key !== section);
+  });
+  lucide.createIcons();
+}
+
 function switchDataTab(tab) {
   activeDataTab = tab;
   const sheetBtn = document.getElementById("op-tab-sheet-btn");
@@ -1728,6 +1741,9 @@ function switchDataTab(tab) {
     if (window.DriveInbox && typeof window.DriveInbox.onTabActivated === "function") {
       window.DriveInbox.onTabActivated();
     }
+  }
+  if (window.DriveInbox && typeof window.DriveInbox.syncFooterExportButton === "function") {
+    window.DriveInbox.syncFooterExportButton();
   }
   updateTrainerBottomInfo();
   refreshOperatorCanvas();
@@ -2678,14 +2694,20 @@ function syncActiveRecordEditor() {
   const resetBtn = document.getElementById("op-btn-reset-record");
 
   if (!card) return;
+  const emptyHint = document.getElementById("op-edit-empty-hint");
+  const editDot = document.getElementById("op-side-edit-dot");
   const rec = operatorRecords.length > 0 ? operatorRecords[currentRecordIndex] : null;
   if (!rec) {
     card.classList.add("hidden");
     if (groupCard) groupCard.classList.add("hidden");
+    if (emptyHint) emptyHint.classList.remove("hidden");
+    if (editDot) editDot.classList.add("hidden");
     return;
   }
   card.classList.remove("hidden");
   if (groupCard) groupCard.classList.remove("hidden");
+  if (emptyHint) emptyHint.classList.add("hidden");
+  if (editDot) editDot.classList.remove("hidden");
 
   const activeName = rec.Trainee_Name || rec.trainee_name || "";
   const activeDate = rec.Training_Date || rec.training_date || "";

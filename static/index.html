@@ -305,63 +305,71 @@
       <!-- Side Operator Control Panel (~400px width) -->
       <aside class="w-[380px] sm:w-[420px] shrink-0 h-full bg-white border-s border-slate-200 flex flex-col overflow-hidden shadow-sm z-20">
         
-        <!-- Sidebar Panel Header -->
-        <div class="h-14 px-4 bg-slate-50/80 border-b border-slate-200 flex items-center justify-between shrink-0">
-          <div class="flex items-center gap-2">
-            <div class="w-8 h-8 rounded-lg bg-brand-primary/10 flex items-center justify-center text-brand-primary">
-              <i data-lucide="sliders" class="w-4 h-4 text-brand-primary"></i>
+        <!-- Compact Sidebar Panel Header -->
+        <div class="h-11 px-3.5 bg-slate-50/90 border-b border-slate-200 flex items-center justify-between shrink-0">
+          <div class="flex items-center gap-2 min-w-0">
+            <div class="w-6 h-6 rounded-lg bg-brand-primary/10 flex items-center justify-center text-brand-primary shrink-0">
+              <i data-lucide="sliders" class="w-3.5 h-3.5 text-brand-primary"></i>
             </div>
-            <div>
-              <h2 class="text-xs font-bold text-slate-800" data-i18n="op_sidebar_title">إعدادات التشغيل والبيانات</h2>
-              <p class="text-[10px] text-slate-400" data-i18n="op_sidebar_sub">ربط البيانات وتجهيز دفعات الشهادات</p>
-            </div>
+            <h2 class="text-xs font-bold text-slate-800 truncate" data-i18n="op_sidebar_title">إعدادات التشغيل والبيانات</h2>
           </div>
-          <button onclick="resetOperatorData()" class="text-[11px] text-slate-500 hover:text-brand-accent font-semibold flex items-center gap-1 transition" title="إعادة تعيين البيانات" data-i18n-title="tip_reset_data">
+          <button onclick="resetOperatorData()" class="text-[11px] text-slate-500 hover:text-brand-accent font-semibold flex items-center gap-1 transition shrink-0" title="إعادة تعيين البيانات" data-i18n-title="tip_reset_data">
             <i data-lucide="rotate-ccw" class="w-3 h-3"></i>
             <span data-i18n="btn_reset">إعادة ضبط</span>
           </button>
         </div>
 
-        <!-- Scrollable Sidebar Content -->
-        <div class="flex-1 overflow-y-auto p-4 space-y-4">
-          
-          <!-- SECTION 1: Company & Template Selector -->
-          <div class="bg-slate-50/70 p-3.5 rounded-2xl border border-slate-200/80 space-y-3">
-            <div class="flex items-center justify-between">
-              <label class="text-xs font-bold text-slate-700 flex items-center gap-1.5" for="op-company-filter">
-                <i data-lucide="building" class="w-3.5 h-3.5 text-brand-secondary"></i>
-                <span data-i18n="op_label_company">فلترة حسب الجهة / الشركة:</span>
-              </label>
-            </div>
-
-            <!-- Company Filter Selector -->
-            <select id="op-company-filter" onchange="handleCompanyFilterChange(this.value)" class="w-full px-3 py-1.5 text-xs rounded-xl border border-slate-200 bg-white font-medium text-slate-800 focus:outline-none focus:border-brand-secondary transition">
-              <option value="" disabled selected data-i18n="op_select_company_placeholder">— اختر اسم الشركة أولاً —</option>
-            </select>
-
-            <!-- Template Selector with Quick Search -->
-            <div>
-              <div class="flex items-center justify-between mb-1">
-                <label class="text-xs font-bold text-slate-700 flex items-center gap-1.5" for="op-template-select">
-                  <i data-lucide="layout-template" class="w-3.5 h-3.5 text-brand-primary"></i>
-                  <span data-i18n="op_label_template">اختيار قالب الشهادة:</span>
-                </label>
-                <span id="op-templates-count-badge" class="text-[10px] text-slate-400">0 قالب</span>
-              </div>
-
-              <!-- Quick Search Input (Disabled until company is selected) -->
-              <div class="relative mb-2">
-                <input type="text" id="op-template-search-input" oninput="filterTemplatesBySearch(this.value)" disabled placeholder="بحث سريع في القوالب..." data-i18n-placeholder="op_search_templates_ph" class="w-full ps-7 pe-3 py-1.5 text-xs rounded-lg border border-slate-200 bg-white focus:outline-none focus:border-brand-secondary opacity-60 cursor-not-allowed">
-                <i data-lucide="search" class="w-3.5 h-3.5 text-slate-400 absolute start-2 top-2.5 pointer-events-none"></i>
-              </div>
-
-              <select id="op-template-select" onchange="handleOperatorTemplateSelect(this.value)" disabled class="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 bg-white font-bold text-brand-primary focus:outline-none focus:border-brand-secondary transition truncate opacity-60 cursor-not-allowed">
-                <option value="" disabled selected data-i18n="op_select_company_first">— يرجى اختيار الشركة أولاً —</option>
+        <!-- Compact Pinned Section 1: Company & Template Selector -->
+        <div class="px-3 py-2.5 bg-slate-50/60 border-b border-slate-200 space-y-2 shrink-0">
+          <div class="grid grid-cols-12 gap-1.5 items-center">
+            <div class="col-span-5">
+              <select id="op-company-filter" onchange="handleCompanyFilterChange(this.value)" title="الجهة / الشركة" class="w-full px-2.5 py-1.5 text-xs rounded-xl border border-slate-200 bg-white font-semibold text-slate-800 focus:outline-none focus:border-brand-secondary transition truncate">
+                <option value="" disabled selected data-i18n="op_select_company_placeholder">— الشركة —</option>
               </select>
             </div>
+            <div class="col-span-6">
+              <select id="op-template-select" onchange="handleOperatorTemplateSelect(this.value)" disabled title="قالب الشهادة" class="w-full px-2.5 py-1.5 text-xs rounded-xl border border-slate-200 bg-white font-bold text-brand-primary focus:outline-none focus:border-brand-secondary transition truncate opacity-60 cursor-not-allowed">
+                <option value="" disabled selected data-i18n="op_select_company_first">— اختر الشركة أولاً —</option>
+              </select>
+            </div>
+            <div class="col-span-1 flex justify-end">
+              <button type="button" onclick="document.getElementById('op-template-search-wrap')?.classList.toggle('hidden'); document.getElementById('op-template-search-input')?.focus();" class="p-1.5 rounded-lg bg-white hover:bg-slate-100 border border-slate-200 text-slate-500 transition" title="بحث في القوالب">
+                <i data-lucide="search" class="w-3.5 h-3.5"></i>
+              </button>
+            </div>
           </div>
+          <!-- Collapsible Quick Search Input -->
+          <div id="op-template-search-wrap" class="hidden flex items-center gap-2">
+            <div class="relative flex-1">
+              <input type="text" id="op-template-search-input" oninput="filterTemplatesBySearch(this.value)" disabled placeholder="بحث سريع في القوالب..." data-i18n-placeholder="op_search_templates_ph" class="w-full ps-7 pe-3 py-1 text-xs rounded-lg border border-slate-200 bg-white focus:outline-none focus:border-brand-secondary opacity-60 cursor-not-allowed">
+              <i data-lucide="search" class="w-3 h-3 text-slate-400 absolute start-2 top-2 pointer-events-none"></i>
+            </div>
+            <span id="op-templates-count-badge" class="text-[10px] text-slate-400 whitespace-nowrap">0 قالب</span>
+          </div>
+        </div>
 
-          <!-- SECTION 2: Data Source Tabs (Google Sheet | Excel | Drive Inbox) -->
+        <!-- 3-Tab Sidebar Section Switcher (Zero Unnecessary Scroll) -->
+        <div class="px-3 py-2 bg-white border-b border-slate-200 grid grid-cols-3 gap-1 shrink-0">
+          <button type="button" id="op-side-tab-data" onclick="switchOperatorSidebarSection('data')" class="py-1.5 px-2 rounded-xl text-[11px] font-bold bg-brand-primary text-white shadow-2xs transition flex items-center justify-center gap-1 relative">
+            <i data-lucide="database" class="w-3.5 h-3.5 shrink-0"></i>
+            <span>البيانات</span>
+          </button>
+          <button type="button" id="op-side-tab-edit" onclick="switchOperatorSidebarSection('edit')" class="py-1.5 px-2 rounded-xl text-[11px] font-semibold text-slate-600 hover:bg-slate-100 transition flex items-center justify-center gap-1 relative">
+            <i data-lucide="pencil" class="w-3.5 h-3.5 shrink-0"></i>
+            <span>تعديل السجل</span>
+            <span id="op-side-edit-dot" class="hidden w-1.5 h-1.5 rounded-full bg-brand-secondary"></span>
+          </button>
+          <button type="button" id="op-side-tab-format" onclick="switchOperatorSidebarSection('format')" class="py-1.5 px-2 rounded-xl text-[11px] font-semibold text-slate-600 hover:bg-slate-100 transition flex items-center justify-center gap-1 relative">
+            <i data-lucide="sliders-horizontal" class="w-3.5 h-3.5 shrink-0"></i>
+            <span>التنسيق</span>
+          </button>
+        </div>
+
+        <!-- Scrollable Sidebar Content (Tabbed Panes) -->
+        <div class="flex-1 min-h-0 overflow-y-auto p-3">
+          
+          <!-- PANE 1: Data Sources (Google Sheet | Excel | Drive Inbox) -->
+          <div id="op-sidebar-pane-data" class="space-y-3">
           <div class="bg-white rounded-2xl border border-slate-200/80 shadow-xs overflow-hidden">
             
             <!-- Tab Buttons -->
@@ -555,7 +563,7 @@
               </div>
 
               <!-- Files List Container -->
-              <div id="op-drive-files-list" class="space-y-2 max-h-72 overflow-y-auto pr-0.5">
+              <div id="op-drive-files-list" class="space-y-2 max-h-[42vh] overflow-y-auto pr-0.5">
                 <div class="text-center py-6 px-3 rounded-xl border border-dashed border-slate-200 bg-slate-50/50 space-y-2">
                   <i data-lucide="folder-open" class="w-6 h-6 text-slate-300 mx-auto"></i>
                   <p class="text-[11px] text-slate-500 font-semibold">اضغط تحديث لجلب ملفات الإكسل من مجلدات الوارد</p>
@@ -563,14 +571,14 @@
               </div>
 
               <!-- Export Options for Drive Queue -->
-              <div id="op-drive-queue-controls" class="hidden pt-2 border-t border-slate-200 space-y-2">
+              <div id="op-drive-queue-controls" class="hidden pt-2 border-t border-slate-200 space-y-1.5">
                 <label class="flex items-center gap-2 cursor-pointer select-none">
-                  <input type="checkbox" id="op-drive-date-prefix" checked class="w-3.5 h-3.5 rounded text-brand-primary border-slate-300">
-                  <span class="text-[11px] font-semibold text-slate-700">إضافة التاريخ ببداية الاسم (YYYY-MM-DD) للترتيب التلقائي</span>
+                  <input type="checkbox" id="op-drive-date-prefix" checked onchange="window.DriveInbox?.syncExportCheckboxes('sidebar')" class="w-3.5 h-3.5 rounded text-brand-primary border-slate-300">
+                  <span class="text-[11px] font-semibold text-slate-700">إضافة التاريخ ببداية الاسم (YYYY-MM-DD)</span>
                 </label>
                 <label class="flex items-center gap-2 cursor-pointer select-none">
-                  <input type="checkbox" id="op-drive-archive-done" checked class="w-3.5 h-3.5 rounded text-brand-primary border-slate-300">
-                  <span class="text-[11px] font-semibold text-slate-700">أرشفة في مجلد Done (نسخة PDF + نقل الإكسل) مع النسخة العامة</span>
+                  <input type="checkbox" id="op-drive-archive-done" checked onchange="window.DriveInbox?.syncExportCheckboxes('sidebar')" class="w-3.5 h-3.5 rounded text-brand-primary border-slate-300">
+                  <span class="text-[11px] font-semibold text-slate-700">أرشفة في مجلد Done (PDF + نقل الإكسل) مع النسخة العامة</span>
                 </label>
 
                 <!-- Queue Progress -->
@@ -583,16 +591,19 @@
                     <div id="op-drive-queue-bar" class="h-full bg-brand-secondary transition-all duration-300 rounded-full" style="width: 0%"></div>
                   </div>
                 </div>
-
-                <button type="button" id="op-drive-export-queue-btn" onclick="window.DriveInbox?.exportSelectedQueue()" class="w-full py-2 px-3 rounded-xl bg-brand-primary hover:bg-[#003866] text-white font-extrabold text-xs shadow-xs transition flex items-center justify-center gap-1.5 disabled:opacity-50">
-                  <i data-lucide="layers" class="w-3.5 h-3.5 text-brand-secondary"></i>
-                  <span id="op-drive-export-queue-label">تصدير الملفات المحددة (0)</span>
-                </button>
               </div>
             </div>
 
           </div>
+          </div><!-- /PANE 1 -->
 
+          <!-- PANE 2: Active Record Quick Edit & Group Overrides -->
+          <div id="op-sidebar-pane-edit" class="hidden space-y-3">
+            <div id="op-edit-empty-hint" class="text-center py-10 px-4 rounded-2xl border border-dashed border-slate-200 bg-slate-50/50 space-y-2">
+              <i data-lucide="pencil" class="w-6 h-6 text-slate-300 mx-auto"></i>
+              <p class="text-xs font-bold text-slate-500">اختر ملفاً أو شيتاً أولاً لتعديل السجلات</p>
+              <p class="text-[10px] text-slate-400">ستظهر هنا أدوات تعديل الاسم والتاريخ وحجم ومكان التوقيع للسجل الحالي أو لمجموعة صفوف.</p>
+            </div>
           <!-- SECTION 2.5: Active Record Quick Edit (Single-Line Fix & Live Preview) -->
           <div id="op-record-editor-card" class="hidden bg-white p-3.5 rounded-2xl border border-slate-200/90 shadow-xs space-y-2.5">
             <div class="flex items-center justify-between gap-2">
@@ -702,7 +713,10 @@
               </button>
             </div>
           </div>
+          </div><!-- /PANE 2 -->
 
+          <!-- PANE 3: Formatting, Hygiene & Readiness -->
+          <div id="op-sidebar-pane-format" class="hidden space-y-3">
           <!-- SECTION 3: Data Hygiene & Formatting Controls -->
           <div class="bg-slate-50/70 p-3.5 rounded-2xl border border-slate-200/80 space-y-3">
             
@@ -754,11 +768,16 @@
             </div>
 
           </div>
+          </div><!-- /PANE 3 -->
 
         </div>
 
-        <!-- Sidebar Footer -->
-        <div class="p-4 bg-slate-50 border-t border-slate-200 shrink-0">
+        <!-- Smart Sticky Sidebar Footer (Single Clear CTA — No Duplicate Export Buttons) -->
+        <div class="p-3 bg-slate-50 border-t border-slate-200 shrink-0 space-y-1.5">
+          <button type="button" id="op-drive-export-queue-btn" onclick="window.DriveInbox?.exportSelectedQueue()" class="hidden w-full py-2.5 px-4 rounded-xl bg-brand-primary hover:bg-[#003866] text-white font-extrabold text-xs shadow-sm transition flex items-center justify-center gap-2 disabled:opacity-50">
+            <i data-lucide="layers" class="w-4 h-4 text-brand-secondary"></i>
+            <span id="op-drive-export-queue-label">تصدير ملفات Drive المحددة (0)</span>
+          </button>
           <button id="op-btn-generate-batch" class="w-full py-2.5 px-4 rounded-xl bg-brand-success hover:bg-[#a4c243] text-brand-slate font-extrabold text-xs shadow-sm transition flex items-center justify-center gap-2" onclick="openBatchExportModal()">
             <i data-lucide="printer" class="w-4 h-4 text-brand-primary"></i>
             <span data-i18n="btn_batch_generate">توليد دفعات الشهادات (300 DPI)</span>

@@ -356,12 +356,30 @@
     }
   }
 
+  function syncFooterExportButton() {
+    const driveBtn = document.getElementById("op-drive-export-queue-btn");
+    const driveLabel = document.getElementById("op-drive-export-queue-label");
+    const singleBtn = document.getElementById("op-btn-generate-batch");
+    const selectedCount = state.selectedFileIds.size;
+    const isDriveMode = typeof activeDataTab !== "undefined" && activeDataTab === "drive";
+    const showDriveQueueBtn = isDriveMode && selectedCount > 0;
+
+    if (driveBtn) {
+      driveBtn.classList.toggle("hidden", !showDriveQueueBtn);
+      driveBtn.disabled = selectedCount === 0 || state.isExportingQueue;
+    }
+    if (driveLabel) {
+      driveLabel.textContent = `تصدير ملفات Drive المحددة (${selectedCount})`;
+    }
+    if (singleBtn) {
+      singleBtn.classList.toggle("hidden", showDriveQueueBtn);
+    }
+  }
+
   function renderFilesList() {
     const listEl = document.getElementById("op-drive-files-list");
     const controlsEl = document.getElementById("op-drive-queue-controls");
     const globalSigBar = document.getElementById("op-drive-global-sig-bar");
-    const queueLabel = document.getElementById("op-drive-export-queue-label");
-    const queueBtn = document.getElementById("op-drive-export-queue-btn");
     if (!listEl) return;
 
     const files = state.inboxFiles || [];
@@ -369,8 +387,7 @@
 
     if (controlsEl) controlsEl.classList.toggle("hidden", files.length === 0);
     if (globalSigBar) globalSigBar.classList.toggle("hidden", selectedCount < 2);
-    if (queueLabel) queueLabel.textContent = `تصدير الملفات المحددة (${selectedCount})`;
-    if (queueBtn) queueBtn.disabled = selectedCount === 0 || state.isExportingQueue;
+    syncFooterExportButton();
 
     if (!files.length) {
       listEl.innerHTML = `
@@ -1402,6 +1419,7 @@
     previewActiveInspectorFileOnCanvas,
     setModalRowSearch,
     renderReviewModal,
+    syncFooterExportButton,
     exportSelectedQueue,
   };
 })();
