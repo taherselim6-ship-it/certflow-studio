@@ -361,18 +361,22 @@
             </div>
           </div>
 
-          <!-- SECTION 2: Dual Data Source Tabs (Google Sheet vs Excel) -->
+          <!-- SECTION 2: Data Source Tabs (Google Sheet | Excel | Drive Inbox) -->
           <div class="bg-white rounded-2xl border border-slate-200/80 shadow-xs overflow-hidden">
             
             <!-- Tab Buttons -->
-            <div class="flex border-b border-slate-200 bg-slate-50/60 p-1">
-              <button id="op-tab-sheet-btn" onclick="switchDataTab('sheet')" class="flex-1 py-1.5 text-xs font-bold rounded-lg text-white bg-brand-primary shadow-xs transition flex items-center justify-center gap-1.5">
-                <i data-lucide="table" class="w-3.5 h-3.5"></i>
-                <span data-i18n="tab_google_sheet">قوقل شيت للمدرب</span>
+            <div class="flex border-b border-slate-200 bg-slate-50/60 p-1 gap-1">
+              <button id="op-tab-sheet-btn" onclick="switchDataTab('sheet')" class="flex-1 py-1.5 text-[11px] font-bold rounded-lg text-white bg-brand-primary shadow-xs transition flex items-center justify-center gap-1">
+                <i data-lucide="table" class="w-3.5 h-3.5 shrink-0"></i>
+                <span class="truncate" data-i18n="tab_google_sheet">قوقل شيت</span>
               </button>
-              <button id="op-tab-excel-btn" onclick="switchDataTab('excel')" class="flex-1 py-1.5 text-xs font-semibold rounded-lg text-slate-600 hover:text-slate-800 transition flex items-center justify-center gap-1.5">
-                <i data-lucide="file-spreadsheet" class="w-3.5 h-3.5 text-brand-success"></i>
-                <span data-i18n="tab_excel_file">ملف إكسل / CSV</span>
+              <button id="op-tab-excel-btn" onclick="switchDataTab('excel')" class="flex-1 py-1.5 text-[11px] font-semibold rounded-lg text-slate-600 hover:text-slate-800 transition flex items-center justify-center gap-1">
+                <i data-lucide="file-spreadsheet" class="w-3.5 h-3.5 text-brand-success shrink-0"></i>
+                <span class="truncate" data-i18n="tab_excel_file">إكسل / CSV</span>
+              </button>
+              <button id="op-tab-drive-btn" onclick="switchDataTab('drive')" class="flex-1 py-1.5 text-[11px] font-semibold rounded-lg text-slate-600 hover:text-slate-800 transition flex items-center justify-center gap-1">
+                <i data-lucide="folder-sync" class="w-3.5 h-3.5 text-brand-warning shrink-0"></i>
+                <span class="truncate">وارد Drive</span>
               </button>
             </div>
 
@@ -513,6 +517,71 @@
                     <i data-lucide="calendar" class="w-3.5 h-3.5"></i>
                   </button>
                 </div>
+              </div>
+            </div>
+
+            <!-- TAB C Content: Google Drive Shared Inbox (Multi-Folder + Multi-File Queue) -->
+            <div id="op-tab-drive-content" class="p-3.5 space-y-3 hidden">
+              <!-- Source Folder Selector & Refresh -->
+              <div class="flex items-center gap-1.5">
+                <select id="op-drive-folder-select" onchange="window.DriveInbox?.refreshInboxFiles()" class="flex-1 px-2.5 py-1.5 text-xs rounded-xl border border-slate-200 bg-slate-50 font-bold text-slate-800 focus:outline-none focus:border-brand-secondary truncate">
+                  <option value="ALL">كل مجلدات الوارد</option>
+                </select>
+                <button type="button" id="op-drive-refresh-btn" onclick="window.DriveInbox?.refreshInboxFiles()" class="px-2.5 py-1.5 rounded-xl bg-brand-secondary hover:bg-[#3b96cb] text-white text-xs font-bold flex items-center gap-1 transition shadow-xs shrink-0" title="تحديث ملفات الوارد">
+                  <i data-lucide="refresh-cw" id="op-drive-refresh-icon" class="w-3.5 h-3.5"></i>
+                </button>
+                <button type="button" onclick="openDriveSettingsModal()" class="px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold flex items-center gap-1 transition shrink-0" title="إدارة مجلدات الوارد">
+                  <i data-lucide="settings-2" class="w-3.5 h-3.5"></i>
+                </button>
+              </div>
+
+              <!-- Global Signature Override for All Selected Files -->
+              <div id="op-drive-global-sig-bar" class="hidden bg-slate-50 p-2.5 rounded-xl border border-slate-200 space-y-1.5">
+                <label class="block text-[10px] font-bold text-slate-600" for="op-drive-global-trainer-select">توقيع موحد لكل الملفات المحددة (اختياري):</label>
+                <div class="flex items-center gap-1.5">
+                  <select id="op-drive-global-trainer-select" class="flex-1 px-2 py-1 text-[11px] rounded-lg border border-slate-200 bg-white font-semibold text-slate-800 truncate">
+                    <option value="">تلقائي من الشيت (حسب كل صف)</option>
+                  </select>
+                  <button type="button" onclick="window.DriveInbox?.applyGlobalTrainerToSelected()" class="px-2.5 py-1 rounded-lg bg-brand-primary hover:bg-[#003866] text-white text-[10px] font-bold whitespace-nowrap transition">
+                    تطبيق على الكل
+                  </button>
+                </div>
+              </div>
+
+              <!-- Files List Container -->
+              <div id="op-drive-files-list" class="space-y-2 max-h-72 overflow-y-auto pr-0.5">
+                <div class="text-center py-6 px-3 rounded-xl border border-dashed border-slate-200 bg-slate-50/50 space-y-2">
+                  <i data-lucide="folder-open" class="w-6 h-6 text-slate-300 mx-auto"></i>
+                  <p class="text-[11px] text-slate-500 font-semibold">اضغط تحديث لجلب ملفات الإكسل من مجلدات الوارد</p>
+                </div>
+              </div>
+
+              <!-- Export Options for Drive Queue -->
+              <div id="op-drive-queue-controls" class="hidden pt-2 border-t border-slate-200 space-y-2">
+                <label class="flex items-center gap-2 cursor-pointer select-none">
+                  <input type="checkbox" id="op-drive-date-prefix" checked class="w-3.5 h-3.5 rounded text-brand-primary border-slate-300">
+                  <span class="text-[11px] font-semibold text-slate-700">إضافة التاريخ ببداية الاسم (YYYY-MM-DD) للترتيب التلقائي</span>
+                </label>
+                <label class="flex items-center gap-2 cursor-pointer select-none">
+                  <input type="checkbox" id="op-drive-archive-done" checked class="w-3.5 h-3.5 rounded text-brand-primary border-slate-300">
+                  <span class="text-[11px] font-semibold text-slate-700">أرشفة في مجلد Done (نسخة PDF + نقل الإكسل) مع النسخة العامة</span>
+                </label>
+
+                <!-- Queue Progress -->
+                <div id="op-drive-queue-progress" class="hidden bg-sky-50 border border-sky-200 rounded-xl p-2.5 space-y-1.5">
+                  <div class="flex items-center justify-between text-[11px] font-bold text-brand-primary">
+                    <span id="op-drive-queue-status-text" class="truncate">جاري التصدير...</span>
+                    <span id="op-drive-queue-pct" class="font-mono text-[10px]">0%</span>
+                  </div>
+                  <div class="w-full h-2 bg-sky-100 rounded-full overflow-hidden">
+                    <div id="op-drive-queue-bar" class="h-full bg-brand-secondary transition-all duration-300 rounded-full" style="width: 0%"></div>
+                  </div>
+                </div>
+
+                <button type="button" id="op-drive-export-queue-btn" onclick="window.DriveInbox?.exportSelectedQueue()" class="w-full py-2 px-3 rounded-xl bg-brand-primary hover:bg-[#003866] text-white font-extrabold text-xs shadow-xs transition flex items-center justify-center gap-1.5 disabled:opacity-50">
+                  <i data-lucide="layers" class="w-3.5 h-3.5 text-brand-secondary"></i>
+                  <span id="op-drive-export-queue-label">تصدير الملفات المحددة (0)</span>
+                </button>
               </div>
             </div>
 
@@ -1396,16 +1465,16 @@
   <!-- ========================================================== -->
   <div id="drive-settings-modal" class="fixed inset-0 z-50 hidden flex items-center justify-center p-4">
     <div class="fixed inset-0 modal-backdrop" onclick="closeDriveSettingsModal()"></div>
-    <div class="relative bg-white rounded-3xl max-w-lg w-full flex flex-col shadow-2xl border border-slate-200 z-10 modal-enter overflow-hidden">
+    <div class="relative bg-white rounded-3xl max-w-xl w-full max-h-[90vh] flex flex-col shadow-2xl border border-slate-200 z-10 modal-enter overflow-hidden">
       <!-- Modal Header -->
-      <div class="px-6 py-4 border-b border-slate-100 flex items-center justify-between bg-brand-primary text-white">
+      <div class="px-6 py-4 border-b border-slate-100 flex items-center justify-between bg-brand-primary text-white shrink-0">
         <div class="flex items-center gap-3">
           <div class="w-10 h-10 rounded-xl bg-white/10 flex items-center justify-center border border-white/20">
             <i data-lucide="hard-drive" class="w-5 h-5 text-brand-warning"></i>
           </div>
           <div>
             <h3 class="text-base font-bold text-white leading-tight" data-i18n="modal_drive_title">إعدادات مجلد Google Drive</h3>
-            <p class="text-xs text-blue-200/80" data-i18n="modal_drive_desc">ضبط مجلد الحفظ السحابي والنسخ الاحتياطي التلقائي عند التصدير</p>
+            <p class="text-xs text-blue-200/80" data-i18n="modal_drive_desc">ضبط مجلد الإخراج العام ومجلدات الوارد المشتركة (Inbox)</p>
           </div>
         </div>
         <button onclick="closeDriveSettingsModal()" class="w-8 h-8 rounded-lg bg-white/10 hover:bg-white/20 text-white flex items-center justify-center transition">
@@ -1414,7 +1483,7 @@
       </div>
 
       <!-- Modal Body -->
-      <div class="p-6 space-y-4">
+      <div class="p-6 space-y-4 overflow-y-auto flex-1">
         <!-- Drive Folder URL / ID -->
         <div>
           <label class="block text-xs font-bold text-slate-700 mb-1" data-i18n="label_drive_folder">
@@ -1437,6 +1506,31 @@
           </p>
         </div>
 
+        <!-- Shared Inbox Folders Section -->
+        <div class="pt-3 border-t border-slate-200 space-y-2.5">
+          <div class="flex items-center justify-between">
+            <label class="text-xs font-bold text-slate-800 flex items-center gap-1.5">
+              <i data-lucide="folder-sync" class="w-4 h-4 text-brand-warning"></i>
+              <span>مجلدات الوارد المشتركة (Drive Inbox Folders)</span>
+            </label>
+            <span class="text-[10px] text-slate-400">يمكن إضافة أكثر من مصدر</span>
+          </div>
+          <p class="text-[11px] text-slate-500">أضف مجلدات الإكسل المشتركة (مثل مجلد عبدالله أو غيره) لإدارتها وجلب ملفاتها من واجهة واحدة.</p>
+
+          <div id="drive-inbox-folders-list" class="space-y-1.5 max-h-40 overflow-y-auto">
+            <!-- Populated dynamically by drive_inbox.js -->
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-12 gap-2 pt-1">
+            <input type="text" id="drive-inbox-name-input" placeholder="اسم المصدر (مثلاً: عبدالله)" class="sm:col-span-4 px-2.5 py-1.5 border border-slate-300 rounded-xl text-xs focus:ring-2 focus:ring-brand-primary outline-hidden">
+            <input type="text" id="drive-inbox-url-input" placeholder="رابط المجلد أو Folder ID" class="sm:col-span-6 px-2.5 py-1.5 border border-slate-300 rounded-xl text-xs font-mono focus:ring-2 focus:ring-brand-primary outline-hidden">
+            <button type="button" onclick="window.DriveInbox?.addInboxFolderFromModal()" class="sm:col-span-2 px-3 py-1.5 rounded-xl bg-brand-secondary hover:bg-[#3b96cb] text-white text-xs font-bold transition flex items-center justify-center gap-1">
+              <i data-lucide="plus" class="w-3.5 h-3.5"></i>
+              <span>إضافة</span>
+            </button>
+          </div>
+        </div>
+
         <!-- Status notice -->
         <div id="drive-status-notice" class="p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-600 flex items-center justify-between">
           <div class="flex items-center gap-2">
@@ -1451,7 +1545,7 @@
       </div>
 
       <!-- Modal Footer -->
-      <div class="px-6 py-4 bg-slate-50 border-t border-slate-100 flex items-center justify-end gap-2">
+      <div class="px-6 py-4 bg-slate-50 border-t border-slate-100 flex items-center justify-end gap-2 shrink-0">
         <button type="button" onclick="closeDriveSettingsModal()" class="px-4 py-2 rounded-xl bg-slate-200 hover:bg-slate-300 text-slate-700 text-xs font-bold transition" data-i18n="btn_cancel">إلغاء</button>
         <button type="button" onclick="saveDriveSettings()" class="px-5 py-2.5 rounded-xl bg-brand-primary hover:bg-[#003866] text-white text-xs font-bold transition shadow-sm flex items-center gap-1.5">
           <i data-lucide="check" class="w-4 h-4"></i>
@@ -1468,5 +1562,6 @@
 
   <!-- Custom Scripts -->
   <script src="/static/js/main.js"></script>
+  <script src="/static/js/drive_inbox.js"></script>
 </body>
 </html>

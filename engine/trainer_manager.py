@@ -100,21 +100,24 @@ def process_vector_pdf_signature(
     thumb_filename = f"{prefix}_{unique_id}_thumb.png"
 
     doc = pymupdf.open(stream=pdf_bytes, filetype="pdf")
-    page = doc[0]
-    orig_rect = page.rect
-    tight_bbox = get_pdf_drawings_bbox(page)
+    try:
+        page = doc[0]
+        orig_rect = page.rect
+        tight_bbox = get_pdf_drawings_bbox(page)
 
-    # Set page cropbox so only the tight vector strokes are visible
-    page.set_cropbox(tight_bbox)
+        # Set page cropbox so only the tight vector strokes are visible
+        page.set_cropbox(tight_bbox)
 
-    # Save tight vector PDF
-    pdf_target_path = SIGNATURES_DIR / pdf_filename
-    doc.save(str(pdf_target_path), garbage=4, deflate=True)
+        # Save tight vector PDF
+        pdf_target_path = SIGNATURES_DIR / pdf_filename
+        doc.save(str(pdf_target_path), garbage=4, deflate=True)
 
-    # Generate transparent PNG thumbnail at 150 DPI for UI display
-    thumb_target_path = SIGNATURES_DIR / thumb_filename
-    pix = page.get_pixmap(alpha=True, dpi=150)
-    pix.save(str(thumb_target_path))
+        # Generate transparent PNG thumbnail at 150 DPI for UI display
+        thumb_target_path = SIGNATURES_DIR / thumb_filename
+        pix = page.get_pixmap(alpha=True, dpi=150)
+        pix.save(str(thumb_target_path))
+    finally:
+        doc.close()
 
     # Auto-sync vector signature files to GitHub with verified commits
     if not prefix.startswith("preview_temp"):

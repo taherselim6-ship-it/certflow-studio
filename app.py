@@ -1,5 +1,6 @@
 import io
 import os
+import uuid
 import json
 import base64
 import asyncio
@@ -8,8 +9,9 @@ import urllib.parse
 from pathlib import Path
 from typing import Optional, List, Dict, Any
 import httpx
+from pydantic import BaseModel
 from fastapi import FastAPI, File, UploadFile, Form, HTTPException, Response, status
-from fastapi.responses import FileResponse, StreamingResponse, JSONResponse
+from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
 from starlette.background import BackgroundTask
@@ -72,7 +74,7 @@ app = FastAPI(
     version="1.0.0"
 )
 
-# Enable CORS safely for local & deployed origins
+# Enable CORS safely for local & deployed origins (restrict Render wildcard to explicit deployment URL)
 _env_origins = [o.strip().rstrip("/") for o in os.getenv("ALLOWED_ORIGINS", "").split(",") if o.strip()]
 _render_url = (os.getenv("RENDER_EXTERNAL_URL") or "").strip().rstrip("/")
 _allowed_origins = list(dict.fromkeys([
@@ -82,7 +84,7 @@ _allowed_origins = list(dict.fromkeys([
 app.add_middleware(
     CORSMiddleware,
     allow_origins=_allowed_origins,
-    allow_origin_regex=r"^https?://(localhost|127\.0\.0\.1)(:\d+)?$|^https://[a-z0-9-]+\.onrender\.com$",
+    allow_origin_regex=r"^https?://(localhost|127\.0\.0\.1)(:\d+)?$",
     allow_credentials=False,
     allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
     allow_headers=["*"],
@@ -125,7 +127,7 @@ async def get_system_status():
 @app.post("/api/sync/pull")
 async def manual_sync_pull():
     """Manually triggers a pull/sync from GitHub repository."""
-    stats = github_sync.sync_pull_on_startup()
+    stats = await asyncio.to_thread(github_sync.sync_pull_on_startup)
     if stats.get("status") == "ok":
         trainer_manager.ensure_store_dirs()
         template_manager.ensure_store_dirs()
@@ -177,7 +179,7 @@ async def upload_fonts(
             continue
 
         try:
-            font_info = font_manager.save_font(filename, content)
+            font_info = await asyncio.to_thread(font_manager.save_font, filename, content)
             saved_fonts.append(font_info)
         except Exception as e:
             errors.append(f"{filename}: فشل الحفظ ({str(e)})")
@@ -197,7 +199,7 @@ async def upload_fonts(
 @app.delete("/api/fonts/{filename}")
 async def delete_font(filename: str):
     check_storage_write_allowed()
-    success = font_manager.delete_font(filename)
+    success = await asyncio.to_thread(font_manager.delete_font, filename)
     if not success:
         raise HTTPException(status_code=404, detail="ملف الخط غير موجود")
     return {"message": "تم حذف الخط بنجاح", "filename": filename}
@@ -313,7 +315,8 @@ async def create_trainer(
         sig_filename = signature_file.filename
 
     try:
-        record = trainer_manager.create_trainer(
+        record = await asyncio.to_thread(
+            trainer_manager.create_trainer,
             name=name,
             sheet_url=sheet_url,
             name_col=name_col,
@@ -354,7 +357,8 @@ async def update_trainer(
         sig_filename = signature_file.filename
 
     try:
-        record = trainer_manager.update_trainer(
+        record = await asyncio.to_thread(
+            trainer_manager.update_trainer,
             trainer_id=trainer_id,
             name=name,
             sheet_url=sheet_url,
@@ -385,7 +389,7 @@ async def update_trainer(
 async def delete_trainer(trainer_id: str):
     check_storage_write_allowed()
     try:
-        success = trainer_manager.delete_trainer(trainer_id)
+        success = await asyncio.to_thread(trainer_manager.delete_trainer, trainer_id)
         if not success:
             raise HTTPException(status_code=404, detail="ملف المدرب غير موجود")
         return {"message": "تم حذف ملف المدرب بنجاح", "trainer_id": trainer_id}
@@ -417,7 +421,8 @@ async def preview_signature(file: UploadFile = File(...)):
 
     filename = file.filename or "signature.png"
     try:
-        sig_info = trainer_manager.save_processed_signature(
+        sig_info = await asyncio.to_thread(
+            trainer_manager.save_processed_signature,
             content, filename_hint=filename, prefix="preview_temp"
         )
         thumb_name = sig_info.get("thumbnail_filename") or sig_info["filename"]
@@ -459,10 +464,6 @@ async def preview_signature(file: UploadFile = File(...)):
 # Prepress PDF Engine Endpoints (Task 2)
 # ==========================================
 
-from engine import pdf_engine
-from pydantic import BaseModel
-from typing import Dict, Any
-
 class PreviewRequest(BaseModel):
     template_config: Optional[Dict[str, Any]] = None
     record_data: Optional[Dict[str, Any]] = None
@@ -480,7 +481,7 @@ async def inspect_boxes_endpoint(file: UploadFile = File(...)):
     if not content:
         raise HTTPException(status_code=400, detail="الملف فارغ")
     try:
-        boxes = pdf_engine.inspect_pdf_boxes(content)
+        boxes = await asyncio.to_thread(pdf_engine.inspect_pdf_boxes, content)
         return boxes
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"فشل قراءة أبعاد PDF: {str(e)}")
@@ -542,8 +543,9 @@ async def preview_certificate_get(show_trim_guide: bool = True, dpi: int = 150):
         "trainee_name": "اسم المتدرب",
         "training_date": "تاريخ الاعتماد: 2026-10-29"
     }
-    png_bytes, metrics = pdf_engine.render_certificate_preview(
-        default_config, sample_data, show_trim_guide=show_trim_guide, dpi=dpi, return_metrics=True
+    png_bytes, metrics = await asyncio.to_thread(
+        pdf_engine.render_certificate_preview,
+        default_config, sample_data, show_trim_guide, dpi, True
     )
     headers = {
         "X-Text-Shrunk": "true" if metrics.get("is_shrunk") else "false",
@@ -641,7 +643,7 @@ async def save_template_endpoint(template: Dict[str, Any]):
     """Creates or updates a certificate template configuration."""
     check_storage_write_allowed()
     try:
-        saved = template_manager.save_template(template)
+        saved = await asyncio.to_thread(template_manager.save_template, template)
         return {"message": "تم حفظ القالب بنجاح", "template": saved}
     except HTTPException:
         raise
@@ -654,7 +656,7 @@ async def duplicate_template_endpoint(template_id: str):
     """Clones an existing template with a new ID."""
     check_storage_write_allowed()
     try:
-        cloned = template_manager.duplicate_template(template_id)
+        cloned = await asyncio.to_thread(template_manager.duplicate_template, template_id)
         if not cloned:
             raise HTTPException(status_code=404, detail="القالب غير موجود للنسخ")
         return {"message": "تم نسخ القالب بنجاح", "template": cloned}
@@ -669,7 +671,7 @@ async def delete_template_endpoint(template_id: str):
     """Deletes a certificate template."""
     check_storage_write_allowed()
     try:
-        success = template_manager.delete_template(template_id)
+        success = await asyncio.to_thread(template_manager.delete_template, template_id)
         if not success:
             raise HTTPException(status_code=404, detail="القالب غير موجود")
         return {"message": "تم حذف القالب بنجاح", "template_id": template_id}
@@ -690,7 +692,7 @@ async def upload_base_pdf(file: UploadFile = File(...)):
     if not content:
         raise HTTPException(status_code=400, detail="الملف فارغ")
     try:
-        info = template_manager.save_uploaded_base_pdf(content, file.filename or "certificate_base.pdf")
+        info = await asyncio.to_thread(template_manager.save_uploaded_base_pdf, content, file.filename or "certificate_base.pdf")
         return info
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"فشل معالجة ملف PDF الأساسي: {str(e)}")
@@ -770,7 +772,8 @@ async def parse_file_endpoint(
     if not content:
         raise HTTPException(status_code=400, detail="الملف فارغ")
     try:
-        data = data_loader.parse_uploaded_file_records(
+        data = await asyncio.to_thread(
+            data_loader.parse_uploaded_file_records,
             file_bytes=content,
             filename=file.filename or "data.xlsx",
             sheet_name=sheet_name,
@@ -823,31 +826,43 @@ SETTINGS_FILE = BASE_DIR / "templates_store" / "global_settings.json"
 
 
 def load_global_settings() -> Dict[str, Any]:
-    if SETTINGS_FILE.exists():
-        try:
-            with open(SETTINGS_FILE, "r", encoding="utf-8") as f:
-                return json.load(f)
-        except Exception as e:
-            logger.warning(f"Failed to read global_settings.json: {e}")
-    return {
+    data: Dict[str, Any] = {
         "drive_folder_url": "",
         "drive_folder_id": "",
         "global_apps_script_url": "",
+        "drive_inbox_folders": [],
     }
+    if SETTINGS_FILE.exists():
+        try:
+            with open(SETTINGS_FILE, "r", encoding="utf-8") as f:
+                loaded = json.load(f)
+                if isinstance(loaded, dict):
+                    data.update(loaded)
+        except Exception as e:
+            logger.warning(f"Failed to read global_settings.json: {e}")
+    if not isinstance(data.get("drive_inbox_folders"), list):
+        data["drive_inbox_folders"] = []
+    return data
 
 
 def save_global_settings(settings: Dict[str, Any]) -> None:
-    SETTINGS_FILE.parent.mkdir(parents=True, exist_ok=True)
-    with open(SETTINGS_FILE, "w", encoding="utf-8") as f:
-        json.dump(settings, f, ensure_ascii=False, indent=2)
-    if github_sync.is_configured():
-        github_sync.sync_file_push(SETTINGS_FILE, commit_message="Update global settings (Google Drive & Apps Script)")
+    with github_sync.store_lock("global_settings", SETTINGS_FILE.parent / ".settings.lock"):
+        SETTINGS_FILE.parent.mkdir(parents=True, exist_ok=True)
+        with open(SETTINGS_FILE, "w", encoding="utf-8") as f:
+            json.dump(settings, f, ensure_ascii=False, indent=2)
+        if github_sync.is_configured():
+            github_sync.sync_file_push(
+                SETTINGS_FILE,
+                commit_message="Update global settings (Google Drive & Apps Script)",
+                raise_on_error=True,
+            )
 
 
 class GlobalSettingsRequest(BaseModel):
     drive_folder_url: Optional[str] = ""
     drive_folder_id: Optional[str] = ""
     global_apps_script_url: Optional[str] = ""
+    drive_inbox_folders: Optional[List[Dict[str, Any]]] = None
 
 
 @app.get("/api/settings")
@@ -872,8 +887,204 @@ async def update_settings_endpoint(req: GlobalSettingsRequest):
     current["drive_folder_id"] = folder_id
     current["global_apps_script_url"] = (req.global_apps_script_url or "").strip()
 
-    save_global_settings(current)
+    if req.drive_inbox_folders is not None:
+        normalized_folders: List[Dict[str, str]] = []
+        seen_ids: set = set()
+        for item in req.drive_inbox_folders:
+            if not isinstance(item, dict):
+                continue
+            raw_url = str(item.get("folder_url") or item.get("url") or "").strip()
+            raw_fid = str(item.get("folder_id") or "").strip()
+            fid = batch_exporter.extract_drive_folder_id(raw_fid or raw_url) or ""
+            if not fid or fid in seen_ids:
+                continue
+            seen_ids.add(fid)
+            name = str(item.get("name") or "").strip() or "مجلد وارد"
+            normalized_folders.append({
+                "id": str(item.get("id") or uuid.uuid4().hex[:10]),
+                "name": name,
+                "folder_id": fid,
+                "folder_url": raw_url if raw_url.startswith("http") else f"https://drive.google.com/drive/folders/{fid}",
+            })
+        current["drive_inbox_folders"] = normalized_folders
+
+    try:
+        await asyncio.to_thread(save_global_settings, current)
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"فشل حفظ ومزامنة الإعدادات: {str(e)}")
     return {"status": "success", "settings": current}
+
+
+# ==========================================
+# Google Drive Multi-Folder Inbox Endpoints
+# ==========================================
+
+class DriveInboxListRequest(BaseModel):
+    folder_id: Optional[str] = None  # None or "ALL" lists all configured inbox folders
+    apps_script_url: Optional[str] = None
+
+
+class DriveInboxParseRequest(BaseModel):
+    file_id: str
+    filename: Optional[str] = ""
+    inbox_folder_id: Optional[str] = ""
+    apps_script_url: Optional[str] = None
+    sheet_name: Optional[str] = None
+    name_col: Optional[str] = ""
+    date_col: Optional[str] = ""
+    custom_col: Optional[str] = ""
+    fixed_date: Optional[str] = ""
+    target_date_format: Optional[str] = "MONTH_DAY_YEAR_AUTO"
+
+
+def _resolve_inbox_script_url(explicit_url: Optional[str] = None) -> str:
+    settings = load_global_settings()
+    raw_url = (explicit_url or settings.get("global_apps_script_url") or "").strip()
+    if not raw_url:
+        raise HTTPException(
+            status_code=400,
+            detail="يرجى ضبط رابط Google Apps Script العام أولاً من إعدادات مجلد Google Drive.",
+        )
+    try:
+        return data_loader.validate_google_url(
+            raw_url, allowed_hosts=data_loader.ALLOWED_APPS_SCRIPT_HOSTS
+        )
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
+
+
+@app.post("/api/drive/inbox/list")
+async def drive_inbox_list_endpoint(req: DriveInboxListRequest):
+    """Lists Excel/CSV/Google Sheets files from one or all configured Google Drive inbox folders."""
+    script_url = _resolve_inbox_script_url(req.apps_script_url)
+    settings = load_global_settings()
+    configured = settings.get("drive_inbox_folders") or []
+
+    target_folders: List[Dict[str, str]] = []
+    req_fid = (req.folder_id or "").strip()
+    if req_fid and req_fid.upper() != "ALL":
+        extracted = batch_exporter.extract_drive_folder_id(req_fid) or req_fid
+        matched = next((f for f in configured if f.get("folder_id") == extracted), None)
+        target_folders.append({
+            "folder_id": extracted,
+            "name": (matched.get("name") if matched else "مجلد وارد"),
+        })
+    else:
+        for f in configured:
+            fid = (f.get("folder_id") or "").strip()
+            if fid:
+                target_folders.append({"folder_id": fid, "name": f.get("name") or "مجلد وارد"})
+
+    if not target_folders:
+        return {
+            "status": "empty",
+            "files": [],
+            "folders_checked": [],
+            "message": "لا توجد مجلدات وارد مضافة. أضف مجلد وارد من إعدادات Google Drive أولاً.",
+        }
+
+    payload = {"action": "list_inbox_files", "folders": target_folders}
+    timeout_cfg = httpx.Timeout(35.0, connect=15.0)
+    headers = {
+        "Content-Type": "application/json",
+        "User-Agent": "CertFlow-Studio/1.0",
+        "Accept": "application/json, text/plain, */*",
+    }
+    try:
+        async with httpx.AsyncClient(timeout=timeout_cfg, follow_redirects=True, headers=headers) as client:
+            res = await client.post(script_url, json=payload)
+    except httpx.TimeoutException:
+        raise HTTPException(status_code=504, detail="انتهت مهلة الاتصال بـ Google Apps Script أثناء جلب ملفات Drive.")
+    except Exception as e:
+        raise HTTPException(status_code=502, detail=f"فشل الاتصال بـ Google Apps Script: {e}")
+
+    text = (res.text or "").strip()
+    if res.status_code == 200 and (text.lower().startswith("<!doctype html") or "<html" in text.lower()[:100]):
+        raise HTTPException(
+            status_code=400,
+            detail="تطبيق Google Apps Script يتطلب تسجيل الدخول أو لم يُنشر بالنسخة الجديدة (Code.gs v2.0) بصلاحية Anyone.",
+        )
+    if res.status_code not in (200, 201, 302):
+        raise HTTPException(status_code=400, detail=f"رد غير متوقع من Apps Script ({res.status_code}): {text[:150]}")
+    try:
+        data = res.json()
+    except Exception:
+        raise HTTPException(status_code=400, detail=f"تعذر قراءة رد Apps Script. تأكد من تحديث ونشر الكود الجديد (Code.gs): {text[:120]}")
+
+    if isinstance(data, dict) and data.get("status") == "error":
+        raise HTTPException(status_code=400, detail=data.get("message") or "خطأ أثناء قراءة مجلدات Drive")
+    return data
+
+
+@app.post("/api/drive/inbox/parse")
+async def drive_inbox_parse_endpoint(req: DriveInboxParseRequest):
+    """Downloads a Drive inbox Excel/CSV/Google Sheet file via Apps Script and parses it with sheet metadata."""
+    if not req.file_id or not req.file_id.strip():
+        raise HTTPException(status_code=400, detail="معرّف الملف (file_id) مطلوب")
+    script_url = _resolve_inbox_script_url(req.apps_script_url)
+
+    payload = {"action": "download_inbox_file", "file_id": req.file_id.strip()}
+    timeout_cfg = httpx.Timeout(45.0, connect=15.0)
+    headers = {
+        "Content-Type": "application/json",
+        "User-Agent": "CertFlow-Studio/1.0",
+        "Accept": "application/json, text/plain, */*",
+    }
+    try:
+        async with httpx.AsyncClient(timeout=timeout_cfg, follow_redirects=True, headers=headers) as client:
+            res = await client.post(script_url, json=payload)
+    except httpx.TimeoutException:
+        raise HTTPException(status_code=504, detail="انتهت مهلة تنزيل الملف من Google Drive.")
+    except Exception as e:
+        raise HTTPException(status_code=502, detail=f"فشل تنزيل الملف من Google Drive: {e}")
+
+    text = (res.text or "").strip()
+    if res.status_code == 200 and (text.lower().startswith("<!doctype html") or "<html" in text.lower()[:100]):
+        raise HTTPException(
+            status_code=400,
+            detail="تطبيق Google Apps Script يتطلب إعادة النشر بالنسخة الجديدة بصلاحية Anyone.",
+        )
+    try:
+        dl_data = res.json()
+    except Exception:
+        raise HTTPException(status_code=400, detail=f"تعذر قراءة بيانات الملف من Apps Script: {text[:120]}")
+
+    if not isinstance(dl_data, dict) or dl_data.get("status") == "error":
+        raise HTTPException(status_code=400, detail=(dl_data.get("message") if isinstance(dl_data, dict) else "فشل تنزيل الملف"))
+
+    b64 = dl_data.get("content_base64") or ""
+    if not b64:
+        raise HTTPException(status_code=400, detail="لم يتم إرجاع محتوى الملف من Google Drive")
+    try:
+        file_bytes = base64.b64decode(b64)
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=f"فشل فك ترميز محتوى الملف: {e}")
+
+    if len(file_bytes) > MAX_UPLOAD_BYTES:
+        raise HTTPException(status_code=413, detail="حجم الملف يتجاوز الحد الأقصى المسموح به (25 ميجابايت).")
+
+    effective_filename = dl_data.get("filename") or req.filename or "drive_file.xlsx"
+    try:
+        parsed = await asyncio.to_thread(
+            data_loader.parse_uploaded_file_records,
+            file_bytes=file_bytes,
+            filename=effective_filename,
+            sheet_name=req.sheet_name,
+            name_col=req.name_col or "",
+            date_col=req.date_col or "",
+            custom_col=req.custom_col or "",
+            fixed_date=req.fixed_date or "",
+            target_date_format=req.target_date_format or "MONTH_DAY_YEAR_AUTO",
+        )
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=f"فشل تحليل ملف الإكسل ({effective_filename}): {e}")
+
+    saved_trainers = trainer_manager.list_trainers()
+    parsed["sheet_summary"] = data_loader.summarize_sheet_metadata(parsed, saved_trainers)
+    parsed["source_file_id"] = req.file_id.strip()
+    parsed["source_file_name"] = effective_filename
+    parsed["inbox_folder_id"] = (req.inbox_folder_id or "").strip()
+    return parsed
 
 
 # ==========================================
@@ -896,6 +1107,13 @@ class BatchExportRequest(BaseModel):
     drive_folder_id: Optional[str] = None
     skip_cloud_sync: bool = False
     keep_file_for_sync: bool = False
+    date_prefix: bool = False
+    custom_base_name: Optional[str] = None
+    archive_to_done: bool = False
+    inbox_folder_id: Optional[str] = None
+    source_file_id: Optional[str] = None
+    source_file_name: Optional[str] = None
+    archive_folder_name: Optional[str] = None
 
 
 class CloudSyncRequest(BaseModel):
@@ -909,6 +1127,11 @@ class CloudSyncRequest(BaseModel):
     sheet_url: Optional[str] = None
     drive_folder_url: Optional[str] = None
     drive_folder_id: Optional[str] = None
+    archive_to_done: bool = False
+    inbox_folder_id: Optional[str] = None
+    source_file_id: Optional[str] = None
+    source_file_name: Optional[str] = None
+    archive_folder_name: Optional[str] = None
 
 
 class AppsScriptSyncRequest(BaseModel):
@@ -1044,6 +1267,13 @@ async def export_batch_endpoint(req: BatchExportRequest):
             drive_folder_url=drive_folder_url,
             drive_folder_id=drive_folder_id,
             skip_cloud_sync=req.skip_cloud_sync,
+            date_prefix=req.date_prefix,
+            custom_base_name=req.custom_base_name,
+            archive_to_done=req.archive_to_done,
+            inbox_folder_id=req.inbox_folder_id,
+            source_file_id=req.source_file_id,
+            source_file_name=req.source_file_name,
+            archive_folder_name=req.archive_folder_name,
         )
 
         file_path = result["file_path"]
@@ -1135,6 +1365,11 @@ async def export_batch_cloud_sync_endpoint(req: CloudSyncRequest):
             sheet_url=target_sheet_url,
             drive_folder_url=drive_folder_url,
             drive_folder_id=drive_folder_id,
+            archive_to_done=req.archive_to_done,
+            inbox_folder_id=req.inbox_folder_id,
+            source_file_id=req.source_file_id,
+            source_file_name=req.source_file_name,
+            archive_folder_name=req.archive_folder_name,
         )
 
         return result

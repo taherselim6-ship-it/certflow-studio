@@ -7,7 +7,7 @@
 // Global State - Scaffolding, Core, Operator & Designer
 // ==========================================================
 let currentLang = new URLSearchParams(window.location.search).get("lang") || localStorage.getItem("certflow_lang") || "en";
-let currentGlobalSettings = { drive_folder_url: "", drive_folder_id: "", global_apps_script_url: "" };
+let currentGlobalSettings = { drive_folder_url: "", drive_folder_id: "", global_apps_script_url: "", drive_inbox_folders: [] };
 let activePendingTrainers = [];
 let currentMode = "operator"; // Default landing view: Operator Platform
 let activeTrainers = [];
@@ -1698,36 +1698,35 @@ function switchDataTab(tab) {
   activeDataTab = tab;
   const sheetBtn = document.getElementById("op-tab-sheet-btn");
   const excelBtn = document.getElementById("op-tab-excel-btn");
+  const driveBtn = document.getElementById("op-tab-drive-btn");
   const sheetContent = document.getElementById("op-tab-sheet-content");
   const excelContent = document.getElementById("op-tab-excel-content");
+  const driveContent = document.getElementById("op-tab-drive-content");
+
+  const activeCls = "flex-1 py-1.5 text-[11px] font-bold rounded-lg text-white bg-brand-primary shadow-xs transition flex items-center justify-center gap-1";
+  const inactiveCls = "flex-1 py-1.5 text-[11px] font-semibold rounded-lg text-slate-600 hover:text-slate-800 transition flex items-center justify-center gap-1";
+
+  if (sheetBtn) sheetBtn.className = tab === "sheet" ? activeCls : inactiveCls;
+  if (excelBtn) excelBtn.className = tab === "excel" ? activeCls : inactiveCls;
+  if (driveBtn) driveBtn.className = tab === "drive" ? activeCls : inactiveCls;
+
+  if (sheetContent) sheetContent.classList.toggle("hidden", tab !== "sheet");
+  if (excelContent) excelContent.classList.toggle("hidden", tab !== "excel");
+  if (driveContent) driveContent.classList.toggle("hidden", tab !== "drive");
 
   if (tab === "sheet") {
-    if (sheetBtn) {
-      sheetBtn.className = "flex-1 py-1.5 text-xs font-bold rounded-lg text-white bg-brand-primary shadow-xs transition flex items-center justify-center gap-1.5";
-    }
-    if (excelBtn) {
-      excelBtn.className = "flex-1 py-1.5 text-xs font-semibold rounded-lg text-slate-600 hover:text-slate-800 transition flex items-center justify-center gap-1.5";
-    }
-    if (sheetContent) sheetContent.classList.remove("hidden");
-    if (excelContent) excelContent.classList.add("hidden");
-
     const sheetTrSelect = document.getElementById("op-sheet-trainer-select");
     if (sheetTrSelect && sheetTrSelect.value) {
       operatorActiveTrainerId = sheetTrSelect.value;
     }
-  } else {
-    if (excelBtn) {
-      excelBtn.className = "flex-1 py-1.5 text-xs font-bold rounded-lg text-white bg-brand-primary shadow-xs transition flex items-center justify-center gap-1.5";
-    }
-    if (sheetBtn) {
-      sheetBtn.className = "flex-1 py-1.5 text-xs font-semibold rounded-lg text-slate-600 hover:text-slate-800 transition flex items-center justify-center gap-1.5";
-    }
-    if (excelContent) excelContent.classList.remove("hidden");
-    if (sheetContent) sheetContent.classList.add("hidden");
-
+  } else if (tab === "excel") {
     const excelTrSelect = document.getElementById("op-excel-trainer-select");
     if (excelTrSelect && excelTrSelect.value) {
       operatorActiveTrainerId = excelTrSelect.value;
+    }
+  } else if (tab === "drive") {
+    if (window.DriveInbox && typeof window.DriveInbox.onTabActivated === "function") {
+      window.DriveInbox.onTabActivated();
     }
   }
   updateTrainerBottomInfo();
@@ -2408,7 +2407,7 @@ function containsArabic(str) {
   return /[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF]/.test(str || "");
 }
 
-function formatDisplayDate(dateStr, format) {
+function formatDisplayDate(dateStr, format, recordOverride = null) {
   if (!dateStr) return "";
   if (format === "As-Is") return dateStr;
 
@@ -2445,7 +2444,7 @@ function formatDisplayDate(dateStr, format) {
   const dInt = parseInt(d, 10);
 
   if (format === "MONTH_DAY_YEAR_AUTO" || !format) {
-    const curRecord = operatorRecords[currentRecordIndex];
+    const curRecord = recordOverride || operatorRecords[currentRecordIndex];
     const curName = curRecord ? (curRecord.Trainee_Name || curRecord.trainee_name || "") : "";
     const isAr = containsArabic(curName) || containsArabic(operatorActiveTemplate?.name);
     if (isAr) {
@@ -2504,7 +2503,7 @@ async function runBatchOverflowCheck() {
   const todayStr = new Date().toISOString().split("T")[0];
   const payloadRecords = operatorRecords.map((rec) => {
     const rawDate = operatorFixedDate || rec.Training_Date || rec.training_date || todayStr;
-    const displayDate = formatDisplayDate(rawDate, operatorDateFormat);
+    const displayDate = formatDisplayDate(rawDate, operatorDateFormat, rec);
     return {
       trainee_name: rec.Trainee_Name || rec.trainee_name || "",
       training_date: displayDate,
@@ -3137,7 +3136,7 @@ function resetOperatorData() {
   const dateBox = document.getElementById("op-sheet-date-filter-box");
   if (dateBox) dateBox.classList.add("hidden");
   const exLabel = document.getElementById("op-excel-filename-label");
-  if (exLabel) exLabel.textContent = t("op_drop_excel");
+  if (exLabel) exLabel.textContent = t("op_choose_excel");
 
   updateOverflowFilterUI();
   updateEmptyStateSteps();
@@ -3270,7 +3269,7 @@ async function exportBatchSubmit() {
   // Pre-format records (per-record trainer_id & signature overrides take precedence over batch default)
   const formattedRecords = operatorRecords.map((rec) => {
     const rawDate = operatorFixedDate || rec.Training_Date || rec.training_date || "2026-10-29";
-    const formattedDate = formatDisplayDate(rawDate, operatorDateFormat);
+    const formattedDate = formatDisplayDate(rawDate, operatorDateFormat, rec);
     const traineeName = rec.Trainee_Name || rec.trainee_name || "";
     const effTrainer = resolveRecordTrainer(rec);
     const resolvedTrainerId = (effTrainer ? effTrainer.id : "") || rec.trainer_id || operatorActiveTrainerId || "";
@@ -3435,10 +3434,12 @@ async function exportBatchSubmit() {
       : `<span class="text-emerald-600 font-bold">✓</span> <span class="text-emerald-700 font-bold">Certificate file ready & downloaded</span>`;
     updateBatchProgressUI(currentPct, null, step1DoneHtml, null);
 
-    // Mark exported records as issued in memory
-    const exportedNames = new Set(formattedRecords.map((r) => r.trainee_name || r.Trainee_Name));
+    // Mark ONLY the exported range records as issued in memory and in Cloud Sync
+    const exportedIndices = parseRangeIndicesJS(rangeStr, formattedRecords.length);
+    const exportedRecords = exportedIndices.map((idx) => formattedRecords[idx]).filter(Boolean);
+    const exportedNames = new Set(exportedRecords.map((r) => r._original_name || r.trainee_name || r.Trainee_Name));
     operatorAllSheetRecords.forEach((r) => {
-      const name = r.Trainee_Name || r.trainee_name;
+      const name = r._original_name || r.Trainee_Name || r.trainee_name;
       if (exportedNames.has(name)) {
         r.is_issued = true;
         r.issued_template = operatorActiveTemplate.name || "Issued";
@@ -3476,11 +3477,11 @@ async function exportBatchSubmit() {
         filename: downloadFilename,
         disk_filename: diskFilename,
         template_name: operatorActiveTemplate.name || "",
-        updates: isExcelSource ? [] : formattedRecords.map((r) => ({
+        updates: isExcelSource ? [] : exportedRecords.map((r) => ({
           trainee_name: r._original_name || r.trainee_name,
           template_name: operatorActiveTemplate.name || "",
         })),
-        total_records: formattedRecords.length,
+        total_records: exportedRecords.length,
         apps_script_url: appsScriptUrl,
         trainer_id: operatorActiveTrainerId || "",
         sheet_url: isExcelSource ? "" : sheetUrl,
@@ -3705,6 +3706,8 @@ async function refreshOperatorCanvas(force = false) {
   }, force ? 10 : 150);
 }
 
+let operatorPreviewAbortController = null;
+
 async function doRenderOperatorCanvas() {
   const overlay = document.getElementById("op-canvas-loading");
   const img = document.getElementById("op-canvas-img");
@@ -3779,11 +3782,16 @@ async function doRenderOperatorCanvas() {
     dpi: 150,
   };
 
+  if (operatorPreviewAbortController) { operatorPreviewAbortController.abort(); }
+  operatorPreviewAbortController = new AbortController();
+  const reqSignal = operatorPreviewAbortController.signal;
+
   try {
     const res = await fetch("/api/preview-certificate", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
+      signal: reqSignal,
     });
 
     if (!res.ok) {
@@ -3828,10 +3836,13 @@ async function doRenderOperatorCanvas() {
     const blob = await res.blob();
     setImageBlobUrl(img, blob);
   } catch (err) {
+    if (err && err.name === "AbortError") return;
     console.error("Operator canvas render error:", err);
   } finally {
-    if (overlay) overlay.classList.add("hidden");
-    lucide.createIcons();
+    if (!reqSignal.aborted) {
+      if (overlay) overlay.classList.add("hidden");
+      lucide.createIcons();
+    }
   }
 }
 
@@ -4797,6 +4808,7 @@ function handleFrameMouseDown(e, id, type) {
     trimH: trimH,
     boxWidthPx: trimboxRect.width,
     boxHeightPx: trimboxRect.height,
+    beforeSnapshot: JSON.stringify(currentTemplate),
   };
 
   renderFramesOnCanvas();
@@ -4886,6 +4898,16 @@ function handleGlobalMouseMove(e) {
 
 function handleGlobalMouseUp() {
   if (isDraggingFrame || isResizingFrame) {
+    const beforeSnap = dragStartMeta?.beforeSnapshot;
+    const afterSnap = currentTemplate ? JSON.stringify(currentTemplate) : null;
+    if (beforeSnap && afterSnap && beforeSnap !== afterSnap) {
+      if (historyStack.length === 0 || historyStack[historyStack.length - 1] !== beforeSnap) {
+        historyStack.push(beforeSnap);
+        if (historyStack.length > MAX_HISTORY) historyStack.shift();
+        redoStack = [];
+        updateUndoRedoButtons();
+      }
+    }
     isDraggingFrame = false;
     isResizingFrame = false;
     activeResizeHandle = null;
@@ -6151,6 +6173,9 @@ async function openDriveSettingsModal() {
   if (scriptInput) {
     scriptInput.value = currentGlobalSettings.global_apps_script_url || getGlobalAppsScriptUrl() || "";
   }
+  if (window.DriveInbox && typeof window.DriveInbox.renderSettingsInboxFolders === "function") {
+    window.DriveInbox.renderSettingsInboxFolders();
+  }
   lucide.createIcons();
 }
 
@@ -6164,6 +6189,9 @@ async function saveDriveSettings() {
   const scriptInput = document.getElementById("drive-script-input");
   const folderVal = folderInput ? folderInput.value.trim() : "";
   const scriptVal = scriptInput ? scriptInput.value.trim() : "";
+  const inboxFolders = (window.DriveInbox && typeof window.DriveInbox.getPendingInboxFolders === "function")
+    ? window.DriveInbox.getPendingInboxFolders()
+    : (currentGlobalSettings.drive_inbox_folders || []);
 
   try {
     const res = await fetch("/api/settings", {
@@ -6172,6 +6200,7 @@ async function saveDriveSettings() {
       body: JSON.stringify({
         drive_folder_url: folderVal,
         global_apps_script_url: scriptVal,
+        drive_inbox_folders: inboxFolders,
       })
     });
     const data = await res.json();
@@ -6183,6 +6212,9 @@ async function saveDriveSettings() {
       setGlobalAppsScriptUrl(scriptVal);
     }
     updateDriveUIState();
+    if (window.DriveInbox && typeof window.DriveInbox.onSettingsUpdated === "function") {
+      window.DriveInbox.onSettingsUpdated(currentGlobalSettings);
+    }
     closeDriveSettingsModal();
     showToast(t("toast_settings_saved"), "success");
   } catch (err) {
@@ -6448,6 +6480,11 @@ function renderTrainersList(trainers) {
     const sigSrc = tr.thumbnail_url || tr.signature_url || "";
     const hasSig = !!sigSrc;
     const isVector = !!tr.is_vector;
+    const safeName = escapeHtml(tr.name || "");
+    const safeInitial = escapeHtml(tr.name ? tr.name.trim().charAt(0) : "T");
+    const safeNameCol = escapeHtml(tr.name_col || "");
+    const safeId = escapeHtml(tr.id || "");
+    const safeSheetUrl = (tr.sheet_url && /^https?:\/\//i.test(tr.sheet_url)) ? escapeHtml(tr.sheet_url) : "";
 
     html += `
       <div class="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-sm flex flex-col justify-between hover:shadow-md transition">
@@ -6456,26 +6493,26 @@ function renderTrainersList(trainers) {
           <div class="flex items-start justify-between gap-2 mb-3">
             <div class="flex items-center gap-2.5">
               <div class="w-9 h-9 rounded-xl bg-brand-primary/10 text-brand-primary flex items-center justify-center font-bold text-xs">
-                ${tr.name ? tr.name.trim().charAt(0) : "T"}
+                ${safeInitial}
               </div>
               <div>
                 <div class="flex items-center gap-1.5">
-                  <h4 class="text-xs font-bold text-slate-800">${tr.name}</h4>
+                  <h4 class="text-xs font-bold text-slate-800">${safeName}</h4>
                   ${isVector ? `<span class="bg-purple-100 text-purple-700 text-[9px] px-1.5 py-0.2 rounded font-bold border border-purple-200">${currentLang === "ar" ? "ملف متجهي" : "Vector PDF"}</span>` : ''}
                 </div>
                 <div class="text-[10px] text-slate-400 flex items-center gap-1">
-                  <span>${tr.scale}% ${currentLang === "ar" ? "معامل التحجيم" : "Scale"}</span>
+                  <span>${Number(tr.scale) || 100}% ${currentLang === "ar" ? "معامل التحجيم" : "Scale"}</span>
                   <span>•</span>
-                  <span>${tr.name_col}</span>
+                  <span>${safeNameCol}</span>
                 </div>
               </div>
             </div>
 
             <div class="flex items-center gap-1">
-              <button onclick="editTrainer('${tr.id}')" class="p-1.5 text-slate-400 hover:text-brand-secondary hover:bg-slate-50 rounded-lg transition" title="${t("action_edit")}">
+              <button onclick="editTrainer('${safeId}')" class="p-1.5 text-slate-400 hover:text-brand-secondary hover:bg-slate-50 rounded-lg transition" title="${t("action_edit")}">
                 <i data-lucide="edit-3" class="w-3.5 h-3.5"></i>
               </button>
-              <button onclick="handleDeleteTrainer('${tr.id}')" class="p-1.5 text-slate-400 hover:text-brand-accent hover:bg-rose-50 rounded-lg transition" title="${t("action_delete")}">
+              <button onclick="handleDeleteTrainer('${safeId}')" class="p-1.5 text-slate-400 hover:text-brand-accent hover:bg-rose-50 rounded-lg transition" title="${t("action_delete")}">
                 <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
               </button>
             </div>
@@ -6485,23 +6522,23 @@ function renderTrainersList(trainers) {
           <div class="w-full h-24 rounded-xl border border-slate-200 checkerboard-pattern flex items-center justify-center p-2 mb-3 relative overflow-hidden">
             ${
               hasSig
-                ? `<img src="${sigSrc}" alt="Signature" class="max-h-full max-w-full object-contain">`
+                ? `<img src="${escapeHtml(sigSrc)}" alt="Signature" class="max-h-full max-w-full object-contain">`
                 : `<span class="text-[11px] text-slate-400 flex items-center gap-1"><i data-lucide="signature" class="w-4 h-4"></i> ${t("trainer_no_signature")}</span>`
             }
             ${
               hasSig
-                ? `<span class="absolute bottom-1 end-1 bg-black/60 text-white text-[9px] px-1.5 py-0.2 rounded font-mono">${tr.signature_width || ""}x${tr.signature_height || ""} ${isVector ? 'pt' : 'px'}</span>`
+                ? `<span class="absolute bottom-1 end-1 bg-black/60 text-white text-[9px] px-1.5 py-0.2 rounded font-mono">${escapeHtml(String(tr.signature_width || ""))}x${escapeHtml(String(tr.signature_height || ""))} ${isVector ? 'pt' : 'px'}</span>`
                 : ""
             }
           </div>
 
           <!-- Google Sheet URL Link -->
           ${
-            tr.sheet_url
+            safeSheetUrl
               ? `
-            <a href="${tr.sheet_url}" target="_blank" rel="noopener noreferrer" class="text-[11px] text-brand-secondary hover:underline flex items-center gap-1 truncate mb-2">
+            <a href="${safeSheetUrl}" target="_blank" rel="noopener noreferrer" class="text-[11px] text-brand-secondary hover:underline flex items-center gap-1 truncate mb-2">
               <i data-lucide="external-link" class="w-3 h-3 shrink-0"></i>
-              <span class="truncate">${tr.sheet_url}</span>
+              <span class="truncate">${safeSheetUrl}</span>
             </a>
           `
               : `
@@ -6511,7 +6548,7 @@ function renderTrainersList(trainers) {
         </div>
 
         <div class="pt-2 border-t border-slate-100 flex items-center justify-between text-[10px] text-slate-400">
-          <span>${tr.created_at || ""}</span>
+          <span>${escapeHtml(tr.created_at || "")}</span>
           <span class="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 font-semibold border border-emerald-200">${t("trainer_active")}</span>
         </div>
       </div>
@@ -6549,29 +6586,32 @@ function renderTrainersQuickGrid(trainers) {
     const sigSrc = tr.thumbnail_url || tr.signature_url || "";
     const hasSig = !!sigSrc;
     const isVector = !!tr.is_vector;
+    const safeName = escapeHtml(tr.name || "");
+    const safeNameCol = escapeHtml(tr.name_col || "");
+    const safeId = escapeHtml(tr.id || "");
     html += `
       <div class="bg-slate-50/70 p-4 rounded-2xl border border-slate-200/80 flex flex-col justify-between hover:bg-white hover:shadow-sm transition">
         <div>
           <div class="flex items-center justify-between mb-2">
             <div class="flex items-center gap-1.5 min-w-0">
-              <h4 class="text-xs font-bold text-slate-800 truncate">${tr.name}</h4>
+              <h4 class="text-xs font-bold text-slate-800 truncate">${safeName}</h4>
               ${isVector ? `<span class="bg-purple-100 text-purple-700 text-[8px] px-1 py-0.2 rounded font-bold whitespace-nowrap">${currentLang === "ar" ? "متجهي" : "Vector"}</span>` : ''}
             </div>
-            <span class="text-[10px] px-2 py-0.5 rounded-full bg-brand-primary/10 text-brand-primary font-bold whitespace-nowrap">${tr.scale}%</span>
+            <span class="text-[10px] px-2 py-0.5 rounded-full bg-brand-primary/10 text-brand-primary font-bold whitespace-nowrap">${Number(tr.scale) || 100}%</span>
           </div>
 
           <div class="w-full h-16 rounded-xl border border-slate-200 checkerboard-pattern flex items-center justify-center p-1.5 mb-2">
             ${
               hasSig
-                ? `<img src="${sigSrc}" alt="Signature" class="max-h-full max-w-full object-contain">`
+                ? `<img src="${escapeHtml(sigSrc)}" alt="Signature" class="max-h-full max-w-full object-contain">`
                 : `<span class="text-[10px] text-slate-400">${t("trainer_no_signature")}</span>`
             }
           </div>
         </div>
 
         <div class="flex items-center justify-between text-[11px] text-slate-500 pt-2 border-t border-slate-200/50">
-          <span class="truncate">${tr.name_col}</span>
-          <button onclick="editTrainer('${tr.id}')" class="text-brand-secondary hover:underline font-bold text-xs whitespace-nowrap">${t("action_edit")}</button>
+          <span class="truncate">${safeNameCol}</span>
+          <button onclick="editTrainer('${safeId}')" class="text-brand-secondary hover:underline font-bold text-xs whitespace-nowrap">${t("action_edit")}</button>
         </div>
       </div>
     `;

@@ -35,6 +35,11 @@ TRAINER_CANDIDATES = [
     "signature", "توقيع المدرب", "التوقيع", "اسم المدرب", "المدرب", "اسم المحاضر", "المحاضر", "اسم المعلم"
 ]
 
+PROGRAM_CANDIDATES = [
+    "program_name", "program name", "program", "course_name", "course name", "course",
+    "اسم البرنامج", "البرنامج", "اسم الدورة", "الدورة", "البرنامج التدريبي", "المسار"
+]
+
 CERT_CANDIDATES = [
     "certificate_template", "certificatetemplate", "template_name", "templatename",
     "certificate_status", "cert_status", "template", "قالب الشهادة", "اسم القالب",
@@ -402,13 +407,14 @@ def trainer_names_match(n1: str, n2: str) -> bool:
 
 def detect_columns(columns: List[str], preferred_name_col: str = "", preferred_time_col: str = "") -> Dict[str, str]:
     """
-    Finds the best matching column headers for trainee_name, training_date, custom_text, and trainer_name.
+    Finds the best matching column headers for trainee_name, training_date, custom_text, trainer_name, and program_name.
     """
     mapping = {
         "name_col": "",
         "date_col": "",
         "custom_col": "",
         "trainer_col": "",
+        "program_col": "",
     }
 
     # 1. Check user preferred columns first
@@ -473,6 +479,17 @@ def detect_columns(columns: List[str], preferred_name_col: str = "", preferred_t
         if mapping["trainer_col"]:
             break
 
+    # 6. Heuristic check for Program / Course Column
+    for cand in PROGRAM_CANDIDATES:
+        for col in columns:
+            clean_c = col.strip().lower().replace("_", "").replace(" ", "")
+            clean_cand = cand.lower().replace("_", "").replace(" ", "")
+            if clean_cand in clean_c or clean_c in clean_cand:
+                mapping["program_col"] = col
+                break
+        if mapping["program_col"]:
+            break
+
     # Fallbacks if still empty
     if not mapping["name_col"] and len(columns) > 0:
         mapping["name_col"] = columns[0]
@@ -480,6 +497,85 @@ def detect_columns(columns: List[str], preferred_name_col: str = "", preferred_t
         mapping["date_col"] = columns[1]
 
     return mapping
+
+
+def summarize_sheet_metadata(
+    parsed_result: Dict[str, Any],
+    saved_trainers: Optional[List[Dict[str, Any]]] = None,
+) -> Dict[str, Any]:
+    """
+    Extracts high-level metadata from a parsed sheet/Excel file:
+      - row_count
+      - programs (unique non-empty values from detected program column)
+      - dates (unique non-empty date values)
+      - trainers_in_sheet (unique trainer names with row counts & saved-trainer match status)
+      - trainer_count, has_multiple_trainers, all_trainers_matched
+    """
+    records = parsed_result.get("unfiltered_records") or parsed_result.get("records") or []
+    columns = parsed_result.get("available_columns") or parsed_result.get("detected_columns") or []
+    mapping = detect_columns(columns)
+    program_col = mapping.get("program_col", "")
+
+    programs_seen: List[str] = []
+    programs_lower: set = set()
+    dates_seen: List[str] = []
+    dates_set: set = set()
+    trainer_counts: Dict[str, int] = {}
+    trainer_display: Dict[str, str] = {}
+
+    for rec in records:
+        raw_row = rec.get("raw_row") or {}
+        if program_col and program_col in raw_row:
+            prog_val = clean_text(raw_row.get(program_col, ""))
+            if prog_val and prog_val.lower() not in programs_lower:
+                programs_lower.add(prog_val.lower())
+                programs_seen.append(prog_val)
+
+        d_val = clean_text(rec.get("iso_date") or rec.get("date_only") or rec.get("training_date") or "")
+        if d_val and d_val not in dates_set:
+            dates_set.add(d_val)
+            dates_seen.append(d_val)
+
+        t_val = clean_text(rec.get("trainer_name") or rec.get("Trainer_Name") or "")
+        if t_val:
+            norm_key = normalize_trainer_name(t_val) or t_val.lower()
+            if norm_key not in trainer_counts:
+                trainer_counts[norm_key] = 0
+                trainer_display[norm_key] = t_val
+            trainer_counts[norm_key] += 1
+
+    saved_list = saved_trainers or []
+    trainers_in_sheet: List[Dict[str, Any]] = []
+    for norm_key, cnt in trainer_counts.items():
+        disp_name = trainer_display[norm_key]
+        matched_id = None
+        matched_name = None
+        for st in saved_list:
+            st_name = st.get("name", "")
+            if trainer_names_match(disp_name, st_name):
+                matched_id = st.get("id")
+                matched_name = st_name
+                break
+        trainers_in_sheet.append({
+            "name": disp_name,
+            "count": cnt,
+            "matched_trainer_id": matched_id,
+            "matched_trainer_name": matched_name,
+            "is_matched": bool(matched_id),
+        })
+
+    trainers_in_sheet.sort(key=lambda x: x["count"], reverse=True)
+    trainer_count = len(trainers_in_sheet)
+    return {
+        "row_count": len(records),
+        "program_col": program_col,
+        "programs": programs_seen,
+        "dates": dates_seen,
+        "trainers_in_sheet": trainers_in_sheet,
+        "trainer_count": trainer_count,
+        "has_multiple_trainers": trainer_count > 1,
+        "all_trainers_matched": trainer_count > 0 and all(t["is_matched"] for t in trainers_in_sheet),
+    }
 
 
 def process_dataframe_records(

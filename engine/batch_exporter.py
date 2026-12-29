@@ -17,8 +17,11 @@ import time
 import uuid
 import json
 import base64
+import socket
 import zipfile
 import logging
+import ipaddress
+import urllib.parse
 from datetime import datetime
 from pathlib import Path
 from typing import Dict, Any, List, Optional, Tuple, Union
@@ -30,6 +33,29 @@ from engine import pdf_engine, data_loader
 logger = logging.getLogger("certflow.batch_exporter")
 EXPORTS_DIR = Path(__file__).resolve().parent.parent / "exports"
 EXPORTS_DIR.mkdir(parents=True, exist_ok=True)
+
+
+def _validate_public_webhook_url(raw_url: str) -> Optional[str]:
+    """Validates that a webhook URL uses HTTPS and resolves only to public global IPs (SSRF guard)."""
+    if not raw_url:
+        return None
+    parsed = urllib.parse.urlparse(raw_url.strip())
+    if parsed.scheme != "https" or not parsed.hostname:
+        return None
+    host = parsed.hostname.lower()
+    if host in ("localhost", "127.0.0.1", "::1") or host.endswith(".local") or host.endswith(".internal"):
+        return None
+    try:
+        infos = socket.getaddrinfo(host, parsed.port or 443, type=socket.SOCK_STREAM)
+        if not infos:
+            return None
+        for _, _, _, _, sockaddr in infos:
+            ip = ipaddress.ip_address(sockaddr[0])
+            if not ip.is_global:
+                return None
+    except Exception:
+        return None
+    return raw_url.strip()
 
 
 def cleanup_stale_exports(max_age_minutes: int = 30) -> int:
@@ -78,6 +104,15 @@ def sanitize_filename(name: str) -> str:
     cleaned = re.sub(r'[\\/*?:"<>|]', "_", str(name).strip())
     cleaned = re.sub(r"\s+", "_", cleaned)
     return cleaned[:80] if cleaned else "Certificate"
+
+
+def sanitize_drive_display_name(name: str) -> str:
+    """Produces a clean human-readable filename/folder name for Google Drive (keeps spaces and hyphens)."""
+    if not name:
+        return "Certificate"
+    cleaned = re.sub(r'[\\/*?:"<>|]', " ", str(name).strip())
+    cleaned = re.sub(r"\s+", " ", cleaned).strip()
+    return cleaned[:120] if cleaned else "Certificate"
 
 
 def parse_record_indices(range_str: Optional[str], total_count: int) -> List[int]:
@@ -188,26 +223,16 @@ def execute_batch_export(
     drive_folder_url: Optional[str] = None,
     drive_folder_id: Optional[str] = None,
     skip_cloud_sync: bool = False,
+    date_prefix: bool = False,
+    custom_base_name: Optional[str] = None,
+    archive_to_done: bool = False,
+    inbox_folder_id: Optional[str] = None,
+    source_file_id: Optional[str] = None,
+    source_file_name: Optional[str] = None,
+    archive_folder_name: Optional[str] = None,
 ) -> Dict[str, Any]:
     """
     Executes high-speed batch export.
-    Returns:
-      {
-        "file_path": str,
-        "filename": str,
-        "media_type": str,
-        "total_records": int,
-        "exported_count": int,
-        "warnings_count": int,
-        "report_summary": str,
-        "apps_script_synced": bool,
-        "apps_script_updated": int,
-        "apps_script_skipped": bool,
-        "apps_script_error": str,
-        "drive_saved": bool,
-        "drive_file_url": str,
-        "drive_error": str,
-      }
     """
     total_records = len(records)
     selected_indices = parse_record_indices(range_str, total_records)
@@ -216,6 +241,7 @@ def execute_batch_export(
 
     now = datetime.now()
     timestamp = now.strftime("%Y%m%d_%H%M%S")
+    today_iso = now.strftime("%Y-%m-%d")
 
     # Extract training date from first selected record, fallback to YYYY-MM-DD
     first_rec = records[selected_indices[0]] if selected_indices and len(records) > selected_indices[0] else {}
@@ -224,10 +250,21 @@ def execute_batch_export(
         or first_rec.get("iso_date")
         or first_rec.get("training_date")
         or first_rec.get("Training_Date")
-        or now.strftime("%Y-%m-%d")
+        or today_iso
     )
     clean_date = sanitize_filename(str(raw_training_date).strip())
     tpl_name = sanitize_filename(template_config.get("name", "Certificate"))
+
+    # Determine user-facing output base name (supports YYYY-MM-DD prefix for newest-first Drive sorting)
+    if custom_base_name and str(custom_base_name).strip():
+        raw_base = re.sub(r"\.(xlsx|xls|csv|pdf|zip)$", "", str(custom_base_name).strip(), flags=re.IGNORECASE)
+        display_base = sanitize_drive_display_name(raw_base)
+        if date_prefix and not re.match(r"^\d{4}-\d{2}-\d{2}\b", display_base):
+            display_base = f"{today_iso} - {display_base}"
+    elif date_prefix:
+        display_base = sanitize_drive_display_name(f"{today_iso} - {template_config.get('name', 'Certificate')}")
+    else:
+        display_base = f"{tpl_name}_{clean_date}"
 
     cleanup_stale_exports(max_age_minutes=30)
     processed_records = []
@@ -235,13 +272,13 @@ def execute_batch_export(
     unique_token = uuid.uuid4().hex[:8]
 
     if export_mode == "combined_pdf":
-        out_filename = f"{tpl_name}_{clean_date}.pdf"
+        out_filename = f"{display_base}.pdf"
         disk_filename = f"{tpl_name}_{clean_date}_{unique_token}.pdf"
     elif export_mode == "individual_pdfs_zip":
-        out_filename = f"{tpl_name}_{clean_date}_PDFs.zip"
+        out_filename = f"{display_base}_PDFs.zip"
         disk_filename = f"{tpl_name}_{clean_date}_PDFs_{unique_token}.zip"
     elif export_mode == "individual_jpegs_zip":
-        out_filename = f"{tpl_name}_{clean_date}_JPEGs.zip"
+        out_filename = f"{display_base}_JPEGs.zip"
         disk_filename = f"{tpl_name}_{clean_date}_JPEGs_{unique_token}.zip"
     else:
         raise ValueError(f"صيغة التصدير غير مدعومة: {export_mode}")
@@ -381,6 +418,11 @@ def execute_batch_export(
     drive_saved = False
     drive_file_url = ""
     drive_error = ""
+    done_archived = False
+    done_folder_url = ""
+    done_pdf_url = ""
+    source_moved = False
+    archive_error = ""
 
     if not skip_cloud_sync:
         cloud_res = _perform_cloud_sync(
@@ -395,6 +437,11 @@ def execute_batch_export(
             sheet_url=sheet_url,
             drive_folder_url=drive_folder_url,
             drive_folder_id=drive_folder_id,
+            archive_to_done=archive_to_done,
+            inbox_folder_id=inbox_folder_id,
+            source_file_id=source_file_id,
+            source_file_name=source_file_name,
+            archive_folder_name=archive_folder_name or display_base,
         )
         apps_script_synced = cloud_res["apps_script_synced"]
         apps_script_updated = cloud_res["apps_script_updated"]
@@ -403,30 +450,40 @@ def execute_batch_export(
         drive_saved = cloud_res["drive_saved"]
         drive_file_url = cloud_res["drive_file_url"]
         drive_error = cloud_res["drive_error"]
+        done_archived = cloud_res["done_archived"]
+        done_folder_url = cloud_res["done_folder_url"]
+        done_pdf_url = cloud_res["done_pdf_url"]
+        source_moved = cloud_res["source_moved"]
+        archive_error = cloud_res["archive_error"]
 
         target_script_url = apps_script_url.strip() if (apps_script_url and apps_script_url.strip()) else None
         if not target_script_url and webhook_url and ("script.google.com" in webhook_url or "script.googleusercontent.com" in webhook_url):
             target_script_url = webhook_url.strip()
 
-        # General Webhook Notification if provided and different from script_url
+        # General Webhook Notification if provided and different from script_url (SSRF-guarded)
         if webhook_url and webhook_url.strip() and webhook_url.strip() != target_script_url:
-            try:
-                httpx.post(
-                    webhook_url.strip(),
-                    json={
-                        "event": "certflow_export_completed",
-                        "template_name": template_name,
-                        "exported_count": len(processed_records),
-                        "total_count": total_records,
-                        "filename": out_filename,
-                        "export_mode": export_mode,
-                        "timestamp": timestamp,
-                        "updates": updates,
-                    },
-                    timeout=5.0,
-                )
-            except Exception as e:
-                logger.warning(f"Failed to trigger webhook {webhook_url}: {e}")
+            safe_webhook = _validate_public_webhook_url(webhook_url.strip())
+            if not safe_webhook:
+                logger.warning(f"Blocked unsafe or non-public webhook URL: {webhook_url}")
+            else:
+                try:
+                    httpx.post(
+                        safe_webhook,
+                        json={
+                            "event": "certflow_export_completed",
+                            "template_name": template_name,
+                            "exported_count": len(processed_records),
+                            "total_count": total_records,
+                            "filename": out_filename,
+                            "export_mode": export_mode,
+                            "timestamp": timestamp,
+                            "updates": updates,
+                        },
+                        timeout=5.0,
+                        follow_redirects=False,
+                    )
+                except Exception as e:
+                    logger.warning(f"Failed to trigger webhook {safe_webhook}: {e}")
 
     report_summary = f"تم تصدير {len(processed_records)} شهادة بنجاح بصيغة {export_mode}."
     return {
@@ -446,6 +503,11 @@ def execute_batch_export(
         "drive_saved": drive_saved,
         "drive_file_url": drive_file_url,
         "drive_error": drive_error or "",
+        "done_archived": done_archived,
+        "done_folder_url": done_folder_url,
+        "done_pdf_url": done_pdf_url,
+        "source_moved": source_moved,
+        "archive_error": archive_error or "",
         "updates": updates,
     }
 
@@ -462,11 +524,19 @@ def _perform_cloud_sync(
     sheet_url: Optional[str] = None,
     drive_folder_url: Optional[str] = None,
     drive_folder_id: Optional[str] = None,
+    archive_to_done: bool = False,
+    inbox_folder_id: Optional[str] = None,
+    source_file_id: Optional[str] = None,
+    source_file_name: Optional[str] = None,
+    archive_folder_name: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """Internal helper to execute Google Apps Script write-back and Drive upload."""
+    """Internal helper to execute Google Apps Script write-back, Drive upload, and Done archiving."""
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     resolved_drive_id = drive_folder_id or extract_drive_folder_id(drive_folder_url)
+    resolved_inbox_id = extract_drive_folder_id(inbox_folder_id) if inbox_folder_id else None
     should_save_to_drive = bool(resolved_drive_id and file_path and file_path.exists())
+    should_archive_to_done = bool(archive_to_done and resolved_inbox_id)
+    should_upload_file = bool((resolved_drive_id or should_archive_to_done) and file_path and file_path.exists())
 
     apps_script_synced = False
     apps_script_updated = 0
@@ -475,6 +545,11 @@ def _perform_cloud_sync(
     drive_saved = False
     drive_file_url = ""
     drive_error = ""
+    done_archived = False
+    done_folder_url = ""
+    done_pdf_url = ""
+    source_moved = False
+    archive_error = ""
 
     target_script_url = apps_script_url.strip() if (apps_script_url and apps_script_url.strip()) else None
     if not target_script_url:
@@ -498,20 +573,17 @@ def _perform_cloud_sync(
             target_script_url = None
 
     if target_script_url:
-        if not updates and not should_save_to_drive:
-            # FIX 5: Distinguish zero trainee names from Apps Script failure
+        if not updates and not should_upload_file and not should_archive_to_done:
             apps_script_skipped = True
             apps_script_error = "لم يتم العثور على أي أسماء متدربين لتحديثها في جدول قوقل شيت"
             logger.info("[Apps Script Sync Info] Skipped Google Apps Script write-back: zero trainee names found in batch records.")
         else:
             try:
-                # If sheet_url points to a Google Apps Script Web App rather than a Google Spreadsheet,
-                # clear it so the Apps Script container defaults to its active spreadsheet without throwing an invalid URL error.
                 clean_sheet_url = sheet_url.strip() if sheet_url else ""
                 if "script.google.com" in clean_sheet_url or "script.googleusercontent.com" in clean_sheet_url:
                     clean_sheet_url = ""
 
-                script_payload = {
+                script_payload: Dict[str, Any] = {
                     "sheet_url": clean_sheet_url,
                     "updates": updates,
                     "template_name": template_name,
@@ -520,20 +592,30 @@ def _perform_cloud_sync(
                     "timestamp": timestamp,
                 }
 
-                if should_save_to_drive:
+                if should_upload_file:
                     try:
                         file_bytes = file_path.read_bytes()
-                        script_payload["save_to_drive"] = True
-                        script_payload["drive_folder_id"] = resolved_drive_id
                         script_payload["filename"] = filename
                         script_payload["mime_type"] = media_type
                         script_payload["file_base64"] = base64.b64encode(file_bytes).decode("utf-8")
+                        if should_save_to_drive:
+                            script_payload["save_to_drive"] = True
+                            script_payload["drive_folder_id"] = resolved_drive_id
                     except Exception as fe:
                         drive_error = f"فشل تجهيز الملف للرفع إلى Google Drive: {fe}"
                         logger.error(f"[Drive Upload Error] {drive_error}")
 
-                # Use generous 40s timeout and follow HTTP 302 redirects to Google's usercontent echo endpoint
-                timeout_cfg = httpx.Timeout(40.0, connect=15.0)
+                if should_archive_to_done:
+                    script_payload["archive_to_done"] = True
+                    script_payload["inbox_folder_id"] = resolved_inbox_id
+                    if source_file_id:
+                        script_payload["source_file_id"] = str(source_file_id).strip()
+                    if source_file_name:
+                        script_payload["source_file_name"] = str(source_file_name).strip()
+                    if archive_folder_name:
+                        script_payload["archive_folder_name"] = sanitize_drive_display_name(str(archive_folder_name))
+
+                timeout_cfg = httpx.Timeout(55.0, connect=15.0)
                 headers = {
                     "Content-Type": "application/json",
                     "User-Agent": "CertFlow-Studio/1.0",
@@ -546,19 +628,21 @@ def _perform_cloud_sync(
                 resp_text = (post_res.text or "").strip()
                 logger.info(f"Google Apps Script doPost response (HTTP {post_res.status_code}): {resp_text[:300]}")
 
-                # Check for Google login redirect (occurs if script is not deployed with 'Who has access: Anyone')
                 if post_res.status_code == 200 and (resp_text.lower().startswith("<!doctype html") or "<html" in resp_text.lower()[:100]):
                     apps_script_error = "تطبيق Google Apps Script يتطلب تسجيل الدخول. يرجى إعادة النشر كـ Web App مع ضبط: 'Who has access: Anyone'."
                     logger.error(f"[Apps Script Sync Error] {apps_script_error}")
                     if should_save_to_drive and not drive_error:
                         drive_error = apps_script_error
+                    if should_archive_to_done and not archive_error:
+                        archive_error = apps_script_error
                 elif post_res.status_code not in (200, 201, 302):
                     apps_script_error = f"أرجع Google Apps Script رمز استجابة غير متوقع ({post_res.status_code}): {resp_text[:150]}"
                     logger.error(f"[Apps Script Sync Error] {apps_script_error}")
                     if should_save_to_drive and not drive_error:
                         drive_error = apps_script_error
+                    if should_archive_to_done and not archive_error:
+                        archive_error = apps_script_error
                 else:
-                    # Parse structured JSON output from doPost
                     try:
                         res_data = post_res.json()
                         if isinstance(res_data, dict):
@@ -577,11 +661,20 @@ def _perform_cloud_sync(
                                     drive_error = str(res_data.get("drive_error"))
                                 elif not drive_saved and res_data.get("status") == "error":
                                     drive_error = apps_script_error
+
+                            if should_archive_to_done:
+                                done_archived = bool(res_data.get("done_archived", False))
+                                done_folder_url = str(res_data.get("done_folder_url") or "")
+                                done_pdf_url = str(res_data.get("done_pdf_url") or "")
+                                source_moved = bool(res_data.get("source_moved", False))
+                                if res_data.get("archive_error"):
+                                    archive_error = str(res_data.get("archive_error"))
+                                elif not done_archived and res_data.get("status") == "error":
+                                    archive_error = apps_script_error
                         else:
                             apps_script_synced = True
                             apps_script_updated = len(updates)
                     except Exception:
-                        # Plain-text success fallback
                         if "success" in resp_text.lower() or "ok" in resp_text.lower():
                             apps_script_synced = True
                             apps_script_updated = len(updates)
@@ -590,17 +683,23 @@ def _perform_cloud_sync(
                             logger.warning(f"[Apps Script Sync Warning] {apps_script_error}")
                             if should_save_to_drive and not drive_error:
                                 drive_error = apps_script_error
+                            if should_archive_to_done and not archive_error:
+                                archive_error = apps_script_error
 
             except httpx.TimeoutException:
-                apps_script_error = "انتهت مهلة استجابة Google Apps Script (تجاوز 40 ثانية أثناء الكتابة)"
+                apps_script_error = "انتهت مهلة استجابة Google Apps Script (تجاوز 55 ثانية أثناء الكتابة)"
                 logger.error(f"[Apps Script Sync Timeout] {apps_script_error}")
                 if should_save_to_drive and not drive_error:
                     drive_error = apps_script_error
+                if should_archive_to_done and not archive_error:
+                    archive_error = apps_script_error
             except Exception as e:
                 apps_script_error = f"فشل الاتصال بـ Google Apps Script: {str(e)}"
                 logger.error(f"[Apps Script Sync Exception] {apps_script_error}")
                 if should_save_to_drive and not drive_error:
                     drive_error = apps_script_error
+                if should_archive_to_done and not archive_error:
+                    archive_error = apps_script_error
 
     return {
         "apps_script_synced": apps_script_synced,
@@ -610,6 +709,11 @@ def _perform_cloud_sync(
         "drive_saved": drive_saved,
         "drive_file_url": drive_file_url,
         "drive_error": drive_error or "",
+        "done_archived": done_archived,
+        "done_folder_url": done_folder_url,
+        "done_pdf_url": done_pdf_url,
+        "source_moved": source_moved,
+        "archive_error": archive_error or "",
     }
 
 
@@ -623,10 +727,15 @@ def sync_exported_file_to_cloud(
     drive_folder_url: Optional[str] = None,
     drive_folder_id: Optional[str] = None,
     disk_filename: Optional[str] = None,
+    archive_to_done: bool = False,
+    inbox_folder_id: Optional[str] = None,
+    source_file_id: Optional[str] = None,
+    source_file_name: Optional[str] = None,
+    archive_folder_name: Optional[str] = None,
 ) -> Dict[str, Any]:
     """
-    Executes Google Apps Script write-back and Google Drive upload for an already exported file,
-    then safely cleans up the temporary file from EXPORTS_DIR in a finally block.
+    Executes Google Apps Script write-back, Google Drive upload, and optional Done archiving
+    for an already exported file, then safely cleans up the temporary file from EXPORTS_DIR.
     """
     actual_disk_name = Path(disk_filename).name if disk_filename else Path(filename).name
     file_path = EXPORTS_DIR / actual_disk_name
@@ -644,6 +753,11 @@ def sync_exported_file_to_cloud(
             sheet_url=sheet_url,
             drive_folder_url=drive_folder_url,
             drive_folder_id=drive_folder_id,
+            archive_to_done=archive_to_done,
+            inbox_folder_id=inbox_folder_id,
+            source_file_id=source_file_id,
+            source_file_name=source_file_name,
+            archive_folder_name=archive_folder_name,
         )
     finally:
         if file_path.exists():
