@@ -1013,6 +1013,11 @@ async def drive_inbox_list_endpoint(req: DriveInboxListRequest):
 
     if isinstance(data, dict) and data.get("status") == "error":
         raise HTTPException(status_code=400, detail=data.get("message") or "خطأ أثناء قراءة مجلدات Drive")
+    if not isinstance(data, dict) or not isinstance(data.get("files"), list):
+        raise HTTPException(
+            status_code=400,
+            detail="رابط Google Apps Script المنشور ما زال على النسخة القديمة ولا يدعم قراءة مجلدات الوارد. افتح Apps Script واضغط Deploy > Manage deployments > Edit > New version > Deploy.",
+        )
     return data
 
 
