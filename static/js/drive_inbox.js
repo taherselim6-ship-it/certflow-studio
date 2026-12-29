@@ -129,6 +129,11 @@
   }
 
   function getPendingInboxFolders() {
+    const urlEl = document.getElementById("drive-inbox-url-input");
+    const rawUrl = (urlEl?.value || "").trim();
+    if (rawUrl && extractDriveFolderId(rawUrl)) {
+      addInboxFolderFromModal();
+    }
     return state.pendingInboxFolders.map((f) => ({ ...f }));
   }
 
